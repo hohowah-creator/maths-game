@@ -462,7 +462,12 @@
   }
 
   let state = loadState();
-  const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {} };
+  const save = () => {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {}
+  if (window.TWSPS_BRIDGE && window.TWSPS_BRIDGE.onSaveHook) {
+    window.TWSPS_BRIDGE.onSaveHook();
+  }
+};
   const tx = k => L[state.lang][k] ?? k;
   const bi = o => (o ? (o[state.lang] ?? o.zh ?? '') : '');
   const escHtml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -3172,9 +3177,277 @@
       }
     } catch {}
   }
-
+window.TWSPS_BRIDGE = {
+  getState: () => state,
+  getStats: () => getStats(),
+  loadCloudState: (cloudObj) => {
+    const keepLang = state.lang, keepMute = state.mute;
+    state = sanitizeState(cloudObj);
+    state.lang = keepLang;
+    state.mute = keepMute;
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {}
+    render();
+  },
+  onSaveHook: null
+};
   window.onload = () => { applyUrlParams(); render(); };
 })();
+</script>
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+  import { getFirestore, doc, getDoc, setDoc, collection, query, orderBy, limit, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+  // ⚠️ 請將下面換成你喺 Firebase 複製嘅 firebaseConfig
+const firebaseConfig = {
+  apiKey: "AIzaSyCO1QeRL__hu9J1mJgmG85mXfJu2R4M92s",
+  authDomain: "twsps-math.firebaseapp.com",
+  projectId: "twsps-math",
+  storageBucket: "twsps-math.firebasestorage.app",
+  messagingSenderId: "821369326870",
+  appId: "1:821369326870:web:e7928756e92f9f415bd437"
+};
+
+  const app = initializeApp(firebaseConfig);
+  const db = getFirestore(app);
+  const SESSION_KEY = "twsps_online_session_v1";
+  let session = JSON.parse(localStorage.getItem(SESSION_KEY) || "null");
+  let syncTimer = null;
+
+  async function hashPin(pin) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("TWSPS_" + pin));
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  // 1. 注入頂部 Online 狀態列同彈窗
+  const navBar = document.getElementById("nav-bar");
+  const bar = document.createElement("div");
+  bar.className = "card rounded-2xl p-2.5 sm:p-3 mb-3 flex flex-wrap items-center justify-between gap-2 border-sky-400/35";
+  navBar.parentNode.insertBefore(bar, navBar);
+
+  const modal = document.createElement("div");
+  modal.className = "fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4";
+  document.body.appendChild(modal);
+
+  function renderOnlineBar(statusText = "") {
+    if (!session) {
+      bar.innerHTML = `
+        <div class="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-300">
+          <span class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+          <span>單機模式（進度僅存於本機）</span>
+        </div>
+        <div class="flex items-center gap-2 ml-auto">
+          <button id="ol-rank-btn" class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-amber-200">🏆 榮星龍虎榜</button>
+          <button id="ol-login-btn" class="gold-btn px-3.5 py-1.5 rounded-xl text-xs font-black">🔑 班別學號登入 / 註冊</button>
+        </div>`;
+      document.getElementById("ol-login-btn").onclick = openLoginModal;
+    } else {
+      bar.innerHTML = `
+        <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-bold text-emerald-200">
+          <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span>☁️ ${session.cls} (${session.no}號) <strong>${session.nick}</strong></span>
+          <span class="text-[11px] text-sky-300">${statusText || "已開啟自動雲端存檔"}</span>
+        </div>
+        <div class="flex items-center gap-2 ml-auto">
+          <button id="ol-sync-btn" class="sky-btn px-2.5 py-1.5 rounded-xl text-xs font-bold text-sky-200">🔄 立即同步</button>
+          <button id="ol-rank-btn" class="gold-btn px-3 py-1.5 rounded-xl text-xs font-black">🏆 榮星龍虎榜</button>
+          <button id="ol-logout-btn" class="sky-btn px-2.5 py-1.5 rounded-xl text-xs font-bold text-rose-200">登出</button>
+        </div>`;
+      document.getElementById("ol-sync-btn").onclick = () => pushToCloud(true);
+      document.getElementById("ol-logout-btn").onclick = () => {
+        session = null;
+        localStorage.removeItem(SESSION_KEY);
+        renderOnlineBar();
+      };
+    }
+    document.getElementById("ol-rank-btn").onclick = openLeaderboard;
+  }
+
+  // 2. 防洗版自動雲端存檔（每次變動後 2.5 秒合併上傳 1 次，極省免費額度）
+  async function pushToCloud(manual = false) {
+    if (!session || !window.TWSPS_BRIDGE) return;
+    try {
+      renderOnlineBar("⏳ 同步中...");
+      const st = window.TWSPS_BRIDGE.getState();
+      const stats = window.TWSPS_BRIDGE.getStats();
+      await setDoc(doc(db, "players", session.id), {
+        cls: session.cls,
+        no: session.no,
+        nick: session.nick,
+        pinHash: session.pinHash,
+        stars: st.stars || 0,
+        power: stats.power || 0,
+        totC: st.totC || 0,
+        bossCount: (st.bosses || []).length,
+        saveJson: JSON.stringify(st),
+        updatedAt: Date.now()
+      }, { merge: true });
+      const now = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      renderOnlineBar(`✅ 已同步 (${now})`);
+      if (manual) alert("☁️ 榮星冒險進度已成功同步至雲端！");
+    } catch (err) {
+      console.error(err);
+      renderOnlineBar("⚠️ 離線暫存中");
+    }
+  }
+
+  window.TWSPS_BRIDGE.onSaveHook = () => {
+    if (!session) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => pushToCloud(false), 2500);
+  };
+
+  // 3. 小學生免電郵登入 / 自動註冊彈窗
+  function openLoginModal() {
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    modal.innerHTML = `
+      <div class="card rounded-3xl max-w-md w-full p-6 border-amber-300/50">
+        <h3 class="text-xl font-black text-amber-200 mb-1">🔑 榮星雲端通行證</h3>
+        <p class="text-xs text-slate-300 mb-4">首次輸入班別與學號將自動建立雲端存檔；請記住你的 4 位數 PIN 碼！</p>
+        <div class="grid grid-cols-2 gap-3 mb-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-300 mb-1">班別</label>
+            <select id="lg-cls" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white">
+              <option>4A</option><option>4B</option><option>4C</option><option>4D</option><option>4E</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-300 mb-1">學號 (1-35)</label>
+            <input id="lg-no" type="number" min="1" max="35" placeholder="例：12" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"/>
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="block text-xs font-bold text-slate-300 mb-1">4 位數 PIN 碼（自設密碼）</label>
+          <input id="lg-pin" type="password" maxlength="4" inputmode="numeric" placeholder="例：8824" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white tracking-widest"/>
+        </div>
+        <div class="mb-4">
+          <label class="block text-xs font-bold text-slate-300 mb-1">遊戲代號 / 暱稱（保護私隱，勿填全名）</label>
+          <input id="lg-nick" type="text" maxlength="12" placeholder="例：榮星小劍士" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"/>
+        </div>
+        <p id="lg-err" class="text-xs font-bold text-rose-400 mb-3 hidden"></p>
+        <div class="flex justify-end gap-2">
+          <button id="lg-cancel" class="sky-btn px-4 py-2 rounded-xl text-xs font-bold text-slate-200">取消</button>
+          <button id="lg-ok" class="gold-btn px-5 py-2 rounded-xl text-xs font-black">登入 / 開始冒險</button>
+        </div>
+      </div>`;
+    document.getElementById("lg-cancel").onclick = () => { modal.classList.add("hidden"); modal.classList.remove("flex"); };
+    document.getElementById("lg-ok").onclick = async () => {
+      const cls = document.getElementById("lg-cls").value;
+      const no = String(parseInt(document.getElementById("lg-no").value, 10) || "");
+      const pin = document.getElementById("lg-pin").value.trim();
+      const nickInput = document.getElementById("lg-nick").value.trim();
+      const errEl = document.getElementById("lg-err");
+
+      if (!no || no < 1 || no > 45 || !/^\d{4}$/.test(pin)) {
+        errEl.textContent = "⚠️ 請輸入正確學號，以及 4 位數字 PIN 碼！";
+        errEl.classList.remove("hidden");
+        return;
+      }
+      const btn = document.getElementById("lg-ok");
+      btn.disabled = true; btn.textContent = "連線中...";
+      try {
+        const id = `${cls}_${no}`;
+        const pinHash = await hashPin(pin);
+        const ref = doc(db, "players", id);
+        const snap = await getDoc(ref);
+
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.pinHash !== pinHash) {
+            errEl.textContent = "❌ 4 位數 PIN 碼不正確！如忘記密碼請聯絡老師重設。";
+            errEl.classList.remove("hidden");
+            btn.disabled = false; btn.textContent = "登入 / 開始冒險";
+            return;
+          }
+          const nick = nickInput || data.nick || `${cls}領袖`;
+          session = { id, cls, no, nick, pinHash };
+          localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+          if (data.saveJson) {
+            const cloudSt = JSON.parse(data.saveJson);
+            const localSt = window.TWSPS_BRIDGE.getState();
+            // 若雲端進度較高，載入雲端進度；否則保留較高進度並上傳
+            if ((cloudSt.totC || 0) >= (localSt.totC || 0)) {
+              window.TWSPS_BRIDGE.loadCloudState(cloudSt);
+            }
+          }
+          await pushToCloud(false);
+        } else {
+          const nick = nickInput || `${cls}榮星勇士`;
+          session = { id, cls, no, nick, pinHash };
+          localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+          await pushToCloud(false);
+        }
+        modal.classList.add("hidden"); modal.classList.remove("flex");
+        renderOnlineBar("✅ 已登入");
+      } catch (e) {
+        errEl.textContent = "⚠️ 連線失敗，請檢查 Firebase 設定或網絡。";
+        errEl.classList.remove("hidden");
+        btn.disabled = false; btn.textContent = "登入 / 開始冒險";
+      }
+    };
+  }
+
+  // 4. 🏆 榮星龍虎榜（全級 Top 20 + 班際總動員）
+  async function openLeaderboard() {
+    modal.classList.remove("hidden");
+    modal.classList.add("flex");
+    modal.innerHTML = `<div class="card rounded-3xl max-w-lg w-full p-6 text-center text-amber-200 font-black">⏳ 正在載入全校榮星龍虎榜...</div>`;
+    try {
+      const q = query(collection(db, "players"), orderBy("stars", "desc"), limit(60));
+      const snap = await getDocs(q);
+      const list = [];
+      const classTotals = { "4A": 0, "4B": 0, "4C": 0, "4D": 0, "4E": 0 };
+      snap.forEach(d => {
+        const v = d.data();
+        list.push({ id: d.id, ...v });
+        if (classTotals[v.cls] !== undefined) classTotals[v.cls] += (v.stars || 0);
+      });
+      const maxCls = Math.max(1, ...Object.values(classTotals));
+      const clsBars = Object.entries(classTotals).sort((a, b) => b[1] - a[1]).map(([c, pts]) => `
+        <div class="mb-2">
+          <div class="flex justify-between text-xs font-black mb-0.5"><span>${c} 班</span><span class="text-amber-300">⭐ ${pts}</span></div>
+          <div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-amber-400" style="width:${Math.round((pts / maxCls) * 100)}%"></div></div>
+        </div>`).join("");
+
+      const rows = list.slice(0, 20).map((p, i) => {
+        const isMe = session && session.id === p.id;
+        const medal = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : `#${i + 1}`;
+        return `
+          <div class="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold ${isMe ? "bg-amber-400/25 border border-amber-300 text-amber-100" : "bg-slate-950/70 border border-slate-800 text-slate-200"}">
+            <div class="flex items-center gap-2">
+              <span class="w-7 font-black text-amber-300">${medal}</span>
+              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-[11px]">${p.cls} (${p.no}號)</span>
+              <span class="font-black">${p.nick || "榮星領袖"}</span>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="text-violet-300">⚡${p.power || 0}</span>
+              <span class="text-amber-300 font-black">⭐${p.stars || 0}</span>
+            </div>
+          </div>`;
+      }).join("");
+
+      modal.innerHTML = `
+        <div class="card rounded-3xl max-w-lg w-full p-5 border-amber-300/50 max-h-[85vh] overflow-y-auto">
+          <div class="flex justify-between items-center mb-3">
+            <h3 class="text-lg font-black text-amber-200">🏆 蔡榮星小學・榮星龍虎榜</h3>
+            <button id="rk-close" class="sky-btn px-3 py-1 rounded-xl text-xs font-bold">✕ 關閉</button>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-950/75 border border-slate-700/80 mb-4">
+            <div class="text-xs font-black text-sky-300 mb-2">🏫 班際榮星大比拼</div>
+            ${clsBars}
+          </div>
+          <div class="text-xs font-black text-amber-200 mb-2">⭐ 全級榮星積分 Top 20</div>
+          <div class="space-y-1.5">${rows || '<p class="text-xs text-slate-400 text-center py-4">暫未有雲端玩家紀錄，快成為第一位登榜領袖！</p>'}</div>
+        </div>`;
+      document.getElementById("rk-close").onclick = () => { modal.classList.add("hidden"); modal.classList.remove("flex"); };
+    } catch (err) {
+      modal.innerHTML = `<div class="card rounded-3xl max-w-md w-full p-6 text-center"><p class="text-sm text-rose-300 mb-4">⚠️ 無法讀取龍虎榜，請確認 Firestore 規則已發佈。</p><button id="rk-err-close" class="gold-btn px-4 py-2 rounded-xl text-xs font-black">關閉</button></div>`;
+      document.getElementById("rk-err-close").onclick = () => { modal.classList.add("hidden"); modal.classList.remove("flex"); };
+    }
+  }
+
+  renderOnlineBar();
+  if (session) pushToCloud(false);
 </script>
 </body>
 </html>
