@@ -13,7 +13,7 @@ export function freshState() {
     st, streak: 0, bestStreak: 0, totC: 0, totA: 0,
     perfectRounds: 0, revCleared: 0,
     bosses: [], claimedQ: [], dailyCnt: 0,
-    mistakes: [], subErr: {}, badges: [],
+    mistakes: [], subErr: {}, subStats: {}, badges: [],
     stu: { name: '', cls: '4A', no: '' }
   };
 }
@@ -39,6 +39,12 @@ export function sanitizeState(p) {
     bosses: Array.isArray(p.bosses) ? [...new Set(p.bosses.map(Number).filter(n => n >= 1 && n <= 10))] : [],
     claimedQ: Array.isArray(p.claimedQ) ? p.claimedQ.filter(id => typeof id === 'string') : [],
     subErr: (p.subErr && typeof p.subErr === 'object' && !Array.isArray(p.subErr)) ? { ...p.subErr } : {},
+    subStats: (p.subStats && typeof p.subStats === 'object' && !Array.isArray(p.subStats))
+      ? Object.fromEntries(Object.entries(p.subStats).map(([key, stats]) => [
+          key,
+          { c: Math.max(0, +stats?.c || 0), t: Math.max(0, +stats?.t || 0) }
+        ]))
+      : {},
     badges: Array.isArray(p.badges) ? [...new Set(p.badges.filter(id => typeof id === 'string'))] : [],
     mistakes: Array.isArray(p.mistakes)
       ? p.mistakes
@@ -101,16 +107,27 @@ export function getStats() {
   return { base, bonus, tot, power: Math.round(tot.atk * 2.2 + tot.hp * 0.45 + tot.def * 1.8) };
 }
 
-export function recordMistake(q) {
+export function recordSubAttempt(q, correct) {
+  if (!q || !q.modId) return;
+  const sub = q.subType || inferSubType(q);
+  if (!sub) return;
+  const stats = state.subStats[sub] || (state.subStats[sub] = { c: 0, t: 0 });
+  stats.t++;
+  if (correct) stats.c++;
+}
+
+export function recordMistake(q, userAnswer = null) {
   if (!q || !q.modId || !q.q || !Array.isArray(q.opts)) return;
   const sub = q.subType || inferSubType(q);
   if (sub) state.subErr[sub] = (state.subErr[sub] || 0) + 1;
   const key = `${q.modId}|${q.q.zh}`;
   const idx = state.mistakes.findIndex(m => `${m.modId}|${m.q?.zh}` === key);
+  const previous = idx >= 0 ? state.mistakes[idx] : null;
   const entry = {
     uid: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     modId: q.modId, subType: sub,
-    q: q.q, svgBi: q.svgBi || null,
+    q: q.q, svgBi: q.svgBi || null, userAnswer,
+    errorCount: Math.max(0, Number(previous?.errorCount) || 0) + 1,
     opts: q.opts, ansIdx: q.ansIdx, numAns: q.numAns ?? null, exp: q.exp
   };
   if (idx >= 0) state.mistakes.splice(idx, 1);

@@ -1,7 +1,7 @@
 import { BADGES, BOSSES, GEAR, MODS, QUESTS } from "../config/constants.js";
 import { L, bi as translateBi, tx as translate } from "../config/i18n.js";
 import { SFX } from "../core/audio.js";
-import { checkBadges, freshState, getStats, getTopErrorSubTypes, recordMistake, removeMistakeByUid, replaceState, save, spawnStarShower, state, STORE_KEY } from "../core/state.js";
+import { checkBadges, freshState, getStats, getTopErrorSubTypes, recordMistake, recordSubAttempt, removeMistakeByUid, replaceState, save, spawnStarShower, state, STORE_KEY } from "../core/state.js";
 import { GEN, getFirstStepHint, inferSubType, makeQ, makeUniqueQ } from "../math/generators.js";
 import { applyKpKey, bindKeypad, getNumAnswer, keypadHTML, normMathStr, parseMathInput } from "../math/keypad.js";
 import { bossSVG, islandSVG, renderPrinceSVG } from "./svg-assets.js";
@@ -328,6 +328,7 @@ export function startGame() {
     function finishPractice(ok, viaKp, userDisp = '', chIdx = -1) {
       pAns = true;
       state.totA++; state.st[m.id].t++;
+      recordSubAttempt(q, ok);
       roundRec.push(ok);
       if (roundRec.length >= 5) {
         const okCnt = roundRec.filter(Boolean).length;
@@ -344,7 +345,7 @@ export function startGame() {
         pAnsRes = { ok: true, viaKp, userDisp, chIdx, earn, cBonus, kBonus };
       } else {
         consecWrong++;
-        state.streak = 0; recordMistake(q); SFX.wrong();
+        state.streak = 0; recordMistake(q, chIdx >= 0 ? q.opts[chIdx] : userDisp); SFX.wrong();
         pAnsRes = { ok: false, viaKp, userDisp, chIdx, earn: 0, cBonus: 0, kBonus: 0 };
       }
       renderPracticeFb(pAnsRes);
@@ -607,6 +608,7 @@ export function startGame() {
     function finishRev(ok, viaKp, userDisp = '', chIdx = -1) {
       r.ans = true;
       state.totA++; state.st[m.id].t++;
+      recordSubAttempt(q, ok);
       if (ok) {
         state.totC++; state.st[m.id].c++; state.streak++;
         state.bestStreak = Math.max(state.bestStreak || 0, state.streak);
@@ -618,7 +620,7 @@ export function startGame() {
         SFX.correct(state.streak);
         r.ansRes = { ok: true, viaKp, userDisp, chIdx, earn };
       } else {
-        state.streak = 0; SFX.wrong();
+        state.streak = 0; recordMistake(q, chIdx >= 0 ? q.opts[chIdx] : userDisp); SFX.wrong();
         r.ansRes = { ok: false, viaKp, userDisp, chIdx, earn: 0 };
       }
       renderRevFb(r.ansRes);
@@ -1083,6 +1085,7 @@ export function startGame() {
       r.ans = true; r.paused = true;
       const m = MODS.find(x => x.id === q.modId) || MODS[0];
       state.totA++; state.st[m.id].t++;
+      recordSubAttempt(q, ok);
       if (ok) {
         state.totC++; state.st[m.id].c++; state.streak++;
         state.bestStreak = Math.max(state.bestStreak || 0, state.streak);
@@ -1102,7 +1105,7 @@ export function startGame() {
         }
         r.ansRes = { ok: true, viaKp, userDisp, chIdx, dmg };
       } else {
-        state.streak = 0; recordMistake(q);
+        state.streak = 0; recordMistake(q, chIdx >= 0 ? q.opts[chIdx] : userDisp);
         const s = getStats();
         const dmg = Math.max(6, Math.round(b.atk * 0.75 - s.tot.def * 0.4));
         r.pHp = Math.max(0, r.pHp - dmg);
