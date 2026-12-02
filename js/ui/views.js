@@ -1,10 +1,10 @@
 import { BADGES, BOSSES, GEAR, MODS, QUESTS, SUB_NAMES } from "../config/constants.js";
 import { L, bi as translateBi, tx as translate } from "../config/i18n.js";
 import { SFX } from "../core/audio.js";
-import { checkBadges, freshState, getStats, getTopErrorSubTypes, recordMistake, recordSubAttempt, removeMistakeByUid, replaceState, save, spawnStarShower, state, STORE_KEY } from "../core/state.js";
+import { checkBadges, claimDailyReward, freshState, getBossReadiness, getDailyQuestStatus, getStats, getTopErrorSubTypes, recordBossVictory, recordMistake, recordSubAttempt, removeMistakeByUid, replaceState, save, spawnStarShower, state, STORE_KEY } from "../core/state.js";
 import { GEN, getFirstStepHint, inferSubType, makeQ, makeUniqueQ, pick, shuf } from "../math/generators.js";
 import { applyKpKey, bindKeypad, getNumAnswer, keypadHTML, normMathStr, parseMathInput } from "../math/keypad.js";
-import { bossSVG, islandSVG, renderGeometryDiagram, renderPrinceSVG } from "./svg-assets.js";
+import { bossSVG, gearSVG, islandSVG, renderGeometryDiagram, renderPrinceSVG } from "./svg-assets.js";
 import { advanceScaffold, clearScaffoldTimer, createScaffoldSession, highlightQuestion, renderScaffoldPanel, startScaffoldTimer, submitScaffoldStep } from "./scaffold-panel.js";
 import { Scratchpad, spHTML, spMem } from "./scratchpad.js";
 import { createReportExport } from "./report-export.js";
@@ -65,9 +65,42 @@ export function startGame() {
   let kpPref = true, kpVal = '', bossKp = true, bossKpVal = '';
   let spOpen = false, spInst = null;
   let mFilter = 'all', mVariant = true, mOpen = new Set(), revRun = null;
-  let shopCat = 'weapon', shopSpark = false, bossRun = null, bossTimer = null;
+  let shopCat = 'weapon', shopPreviewTier = null, shopSpark = false, bossPreviewId = 1, bossRun = null, bossTimer = null;
+  let scene3dPromise = null;
+
+  function loadScene3d() {
+    if (!scene3dPromise) scene3dPromise = import('./scene3d.js').catch(() => null);
+    return scene3dPromise;
+  }
+  function disposeScene3d() {
+    if (scene3dPromise) scene3dPromise.then(api => api?.disposeActive());
+  }
+  function mountScene3d(host, mount) {
+    loadScene3d().then(api => {
+      if (api && host.isConnected) mount(api);
+    });
+  }
 
   const stopTimer = () => { if (bossTimer) { clearInterval(bossTimer); bossTimer = null; } };
+  function updateBossLowHealth() {
+    const warning = document.getElementById('boss-low-health');
+    if (warning) warning.classList.toggle('is-visible', Boolean(
+      bossRun && !bossRun.over && bossRun.pHp / bossRun.pMax < 0.3
+    ));
+  }
+  function spawnCombatFloat(targetId, text, kind = 'damage') {
+    const target = document.getElementById(targetId);
+    if (!target || !text) return;
+    const pop = document.createElement('span');
+    pop.className = `combat-float combat-float-${kind}`;
+    pop.setAttribute('role', 'status');
+    pop.setAttribute('aria-live', 'polite');
+    pop.textContent = text;
+    target.appendChild(pop);
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!reducedMotion) pop.addEventListener('animationend', () => pop.remove(), { once: true });
+    setTimeout(() => pop.remove(), reducedMotion ? 450 : 950);
+  }
   function beginPracticeScaffold() {
     if (pScaffold) clearScaffoldTimer(pScaffold);
     const session = createScaffoldSession();
@@ -124,7 +157,7 @@ export function startGame() {
   }
 
   function claimableCount() {
-    let n = Math.max(0, Math.floor(state.totC / 5) - state.dailyCnt);
+    let n = getDailyQuestStatus().claimable ? 1 : 0;
     QUESTS.forEach(q => { if (!state.claimedQ.includes(q.id) && q.fn(state) >= q.tgt) n++; });
     return n;
   }
@@ -164,6 +197,7 @@ export function startGame() {
 
   function render() {
     killSp();
+    disposeScene3d();
     if (tab !== 'boss') stopTimer();
     updateHUD();
     const app = document.getElementById('app');
@@ -178,23 +212,22 @@ export function startGame() {
    * TAB 1: ARCHIPELAGO MAP & 5-QUESTION ROUND PRACTICE ARENA
    * ------------------------------------------------------------------------- */
   function viewMap(app) {
-    const cards = MODS.map((m, i) => {
+    const mapPositions = [
+      [12, 16], [35, 11], [61, 17], [86, 13],
+      [88, 37], [64, 40], [39, 34], [12, 44],
+      [17, 65], [42, 61], [67, 67], [89, 63],
+      [80, 87], [45, 87]
+    ];
+    const islands = MODS.map((m, i) => {
       const st = state.st[m.id], acc = st.t ? Math.round((st.c / st.t) * 100) : null;
       const stars = !st.c ? 0 : (st.c >= 8 && acc >= 80 ? 3 : st.c >= 4 && acc >= 65 ? 2 : 1);
-      const zig = i % 2 === 1 ? 'md:translate-y-3' : '';
+      const [x, y] = mapPositions[i];
       return `
-        <button data-isl="${m.id}" class="card group rounded-3xl p-4 text-left hover:border-amber-300/70 transition ${zig}">
-          <div class="flex justify-between items-center mb-1">
-            <span class="px-2 py-0.5 rounded-full text-[11px] font-black bg-slate-900 border border-slate-700" style="color:${m.c}">${m.code}</span>
-            <span class="text-sm">${[1, 2, 3].map(n => `<span class="${n <= stars ? 'text-amber-300' : 'text-slate-600'}">★</span>`).join('')}</span>
-          </div>
-          <div class="float-slow my-1" style="animation-delay:${(i * 0.3).toFixed(1)}s">${islandSVG(m.id, m.c)}</div>
-          <h3 class="text-base font-black text-white group-hover:text-amber-200">${bi(m.island)}</h3>
-          <p class="text-xs text-slate-300 mb-2.5">${bi(m.subtitle) || bi(m.topic)}</p>
-          <div class="flex justify-between text-xs font-bold pt-2 border-t border-slate-700/60">
-            <span class="text-slate-300">${tx('done')}: ${st.t}${acc !== null ? ` · ${acc}%` : ''}</span>
-            <span class="text-amber-300">${tx('go')} ➜</span>
-          </div>
+        <button data-isl="${m.id}" class="map-island" style="--map-x:${x}%;--map-y:${y}%;--island-color:${m.c};--island-delay:${(i * 0.18).toFixed(2)}s" aria-label="${m.code} ${bi(m.topic)}, ${st.c} ${tx('done')}, ${stars} ${state.lang === 'zh' ? '顆星' : 'stars'}">
+          <span class="map-island-top"><span class="map-island-code">${m.code}</span><span class="map-island-stars" aria-hidden="true">${[1, 2, 3].map(n => `<span class="${n <= stars ? 'earned' : ''}">★</span>`).join('')}</span></span>
+          <span class="map-island-art">${islandSVG(m.id, m.c)}</span>
+          <span class="map-island-name">${bi(m.topic)}</span>
+          <span class="map-island-progress">${tx('done')}: ${st.t}${acc !== null ? ` · ${acc}%` : ''}</span>
         </button>`;
     }).join('');
 
@@ -211,7 +244,14 @@ export function startGame() {
             <span class="px-3 py-1.5 rounded-xl bg-indigo-950 border border-amber-400/30 text-xs font-bold text-amber-200">🔥 ${tx('streak')}: ${state.streak}</span>
           </div>
         </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pb-3">${cards}</div>
+        <div class="archipelago-map mb-5" role="group" aria-label="${state.lang === 'zh' ? '榮星群島單元地圖' : 'Wing Sing module island map'}">
+          <svg class="map-route" viewBox="0 0 1000 760" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M120 122 C205 75 250 76 350 84 S520 84 610 129 S785 66 860 99 S925 208 880 281 S739 263 640 304 S467 230 390 258 S150 260 120 334 S99 456 170 494 S325 421 420 464 S579 429 670 509 S829 414 890 479 S865 621 800 661 S585 625 450 676" />
+          </svg>
+          ${islands}
+          <div class="map-compass" aria-hidden="true">N<br>▲</div>
+          <div class="map-treasure" aria-hidden="true">✦</div>
+        </div>
       </section>`;
     document.getElementById('map-weakest').onclick = startWeakestTraining;
     app.querySelectorAll('[data-isl]').forEach(b => b.onclick = () => {
@@ -283,7 +323,7 @@ export function startGame() {
           <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-700/60">
             <div class="flex items-center gap-3">
               <span class="px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-700 text-xs font-black" style="color:${m.c}">${m.code}</span>
-              <div><h2 class="text-lg font-black text-amber-200">${bi(m.island)}</h2><p class="text-xs text-slate-300">${bi(m.subtitle) || bi(m.topic)}</p></div>
+              <div><h2 class="text-lg font-black text-amber-200">${bi(m.topic)}</h2>${m.subtitle ? `<p class="text-xs text-slate-300">${bi(m.subtitle)}</p>` : ''}</div>
             </div>
             <div class="flex items-center gap-2">
               ${numAns && !pAns ? `<button id="b-kp" class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-sky-200">${kpPref ? tx('mcMode') : tx('kpOn')}</button>` : ''}
@@ -726,8 +766,7 @@ export function startGame() {
    * TAB 3: LEADER QUESTS
    * ------------------------------------------------------------------------- */
   function viewQuests(app) {
-    const avail = Math.max(0, Math.floor(state.totC / 5) - state.dailyCnt);
-    const mod5 = state.totC % 5;
+    const daily = getDailyQuestStatus();
     const rows = QUESTS.map(q => {
       const done = state.claimedQ.includes(q.id), cur = Math.min(q.tgt, q.fn(state)), pct = Math.round((cur / q.tgt) * 100);
       return `
@@ -760,18 +799,16 @@ export function startGame() {
         <div class="p-4 rounded-2xl bg-gradient-to-r from-amber-500/20 to-indigo-900/50 border border-amber-300/50 mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 class="text-base font-black text-amber-200">${tx('dailyT')}</h3>
-            <p class="text-xs text-slate-200 mt-0.5">${tx('dailyD')} · ${tx('claimedCnt')}: <strong>${state.dailyCnt}</strong> (${avail ? `${avail}×` : `${mod5}/5`})</p>
+            <p class="text-xs text-slate-200 mt-0.5">${tx('dailyD')} · ${tx('dailyProgress')}: <strong>${daily.correct}/5</strong>${daily.claimed ? ` · ${tx('dailyClaimed')}` : ''}</p>
           </div>
-          <button id="q-daily" ${avail <= 0 ? 'disabled' : ''} class="gold-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black">${avail > 0 ? `${tx('claim')} +${avail * 80}⭐` : `${mod5}/5`}</button>
+          <button id="q-daily" ${!daily.claimable ? 'disabled' : ''} class="gold-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black">${daily.claimable ? `${tx('claim')} +80⭐` : daily.claimed ? tx('claimed') : `${daily.correct}/5`}</button>
         </div>
         <div class="space-y-3">${rows}</div>
       </section>`;
 
     document.getElementById('q-daily').onclick = () => {
-      const n = Math.max(0, Math.floor(state.totC / 5) - state.dailyCnt);
-      if (n <= 0) return;
-      state.dailyCnt += n; state.stars += n * 80;
-      SFX.buy(); spawnStarShower(22); toast(`+${n * 80}⭐!`); save(); render();
+      if (!claimDailyReward()) return;
+      SFX.buy(); spawnStarShower(22); toast('+80⭐!'); save(); render();
     };
     app.querySelectorAll('[data-qcl]').forEach(b => b.onclick = () => {
       const q = QUESTS.find(x => x.id === b.dataset.qcl);
@@ -789,19 +826,35 @@ export function startGame() {
     const totOwned = (state.own.weapon.length - 1) + (state.own.cape.length - 1) + (state.own.pet.length - 1);
     const items = GEAR[shopCat];
     const maxOwnedTier = Math.max(...state.own[shopCat]);
+    const previewTier = shopPreviewTier ?? state.eq[shopCat];
+    const equippedItem = items.find(it => it.t === state.eq[shopCat]) || items[0];
+    const previewItem = items.find(it => it.t === previewTier) || equippedItem;
+    const previewEquipment = { ...state.eq, [shopCat]: previewTier };
+    const previewStats = [
+      ['atk', '⚔️'], ['hp', '❤️'], ['def', '🛡️']
+    ].map(([key, icon]) => {
+      const difference = previewItem[key] - equippedItem[key];
+      const change = difference > 0 ? `+${difference}` : String(difference);
+      return `<span class="shop-stat-compare">${icon} ${equippedItem[key]} <span aria-hidden="true">→</span> <b>${previewItem[key]}</b> <small class="${difference > 0 ? 'up' : difference < 0 ? 'down' : ''}">${change}</small></span>`;
+    }).join('');
 
     const cards = items.map(it => {
       const owned = state.own[shopCat].includes(it.t);
       const eqd = state.eq[shopCat] === it.t;
       const canForge = !owned && it.t === maxOwnedTier + 1;
       return `
-        <div class="p-4 rounded-2xl bg-slate-950/75 border ${eqd ? 'border-amber-300 shadow-lg' : owned ? 'border-emerald-400/35' : 'border-slate-700/80'} flex flex-col justify-between">
+        <div class="gear-card p-3 sm:p-4 rounded-2xl bg-slate-950/75 border ${eqd ? 'is-equipped border-amber-300 shadow-lg' : canForge ? 'is-forgeable border-amber-400/70' : owned ? 'border-emerald-400/35' : 'border-slate-700/80'} flex flex-col justify-between">
           <div>
             <div class="flex items-center justify-between gap-2 mb-1">
               <span class="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-black text-amber-200">${it.t === 0 ? tx('starter') : `Tier ${it.t}`}</span>
               ${!owned ? `<span class="text-xs font-black text-amber-300">⭐ ${it.p}</span>` : ''}
             </div>
+            <div class="gear-art-panel ${eqd ? 'is-equipped' : canForge ? 'is-forgeable' : ''}">
+              ${gearSVG(shopCat, it.t)}
+              ${canForge ? `<span class="gear-ribbon">${tx('forgeNext')}</span>` : eqd ? `<span class="gear-ribbon equipped">${tx('eqd')}</span>` : ''}
+            </div>
             <h3 class="text-sm sm:text-base font-black text-white mb-2">${bi(it.n)}</h3>
+            <button data-gpreview="${it.t}" class="sky-btn min-h-12 w-full rounded-xl text-[11px] font-extrabold text-sky-200 mb-3">${previewTier === it.t ? '◉ ' : ''}${state.lang === 'zh' ? '3D 預覽' : '3D Preview'}</button>
             <div class="flex flex-wrap gap-1.5 text-[11px] font-bold mb-3">
               ${it.atk ? `<span class="px-2 py-0.5 rounded bg-rose-950/70 text-rose-200">⚔️ +${it.atk}</span>` : ''}
               ${it.hp ? `<span class="px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-200">❤️ +${it.hp}</span>` : ''}
@@ -828,23 +881,39 @@ export function startGame() {
             <h2 class="text-xl sm:text-2xl font-black text-amber-200">🛡️ ${tx('sTitle')}</h2>
             <p class="text-xs sm:text-sm text-slate-300 mt-1">${tx('sSub')}</p>
           </div>
-          <span class="px-3 py-1.5 rounded-xl bg-slate-900 border border-amber-300/35 text-xs font-black text-amber-200">${tx('gearProg')}: ${totOwned}/27</span>
+          <div class="shop-progress">
+            <div class="flex justify-between gap-3 text-[11px] font-black text-amber-100"><span>${tx('gearProg')}</span><span>${totOwned}/27</span></div>
+            <div class="shop-progress-track"><span style="width:${Math.min(100, (totOwned / 27) * 100)}%"></span></div>
+          </div>
         </div>
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div class="lg:col-span-4 p-5 rounded-3xl bg-slate-950/80 border border-amber-300/35 text-center relative">
-            <h3 class="text-sm font-black text-amber-200 mb-2">${tx('stage')}</h3>
-            <div class="relative py-2">
+          <div class="shop-showcase-panel lg:col-span-5 p-4 sm:p-5 rounded-3xl text-center relative">
+            <div class="flex justify-between items-center gap-2 mb-2">
+              <h3 class="text-sm font-black text-amber-100">${tx('stage')}</h3>
+              <span class="shop-360-badge">↻ 360°</span>
+            </div>
+            <div class="shop-stage-shell relative py-2">
               ${shopSpark ? `<div class="sparkle-burst absolute inset-0 flex items-center justify-center text-5xl">✨</div>` : ''}
-              ${renderPrinceSVG(state.eq, 165, state.eq.cape >= 7)}
+              <div id="shop-3d" class="scene3d-host equipment-scene shop-equipment-scene" aria-label="3D equipped player and equipment preview">
+                  <div class="scene-fallback">${renderPrinceSVG(previewEquipment, 190, previewEquipment.cape >= 7)}</div>
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-400 mb-2">${state.lang === 'zh' ? '拖曳人物以 360° 檢視裝備' : 'Drag the character to inspect equipment in 360°'}</p>
+            <div class="shop-preview-detail mb-3">
+              <div class="flex justify-between items-center gap-2 text-left">
+                <div><span class="shop-preview-label">${tx('previewing')}</span><h4 class="text-sm font-black text-white mt-1">${bi(previewItem.n)}</h4></div>
+                <span class="shop-tier-chip">T${previewItem.t}</span>
+              </div>
+              <div class="shop-stat-grid">${previewStats}</div>
             </div>
             <div class="mt-2 px-3 py-2 rounded-2xl bg-indigo-950/80 border border-indigo-400/30 text-xs font-black text-violet-200 mb-3">
-              ⚡ ${tx('pwr')}: ${s.power} (⚔️${s.tot.atk} ❤️${s.tot.hp} 🛡️${s.tot.def})
+              ⚡ ${tx('nowEquipped')} ${tx('pwr')}: ${s.power} (⚔️${s.tot.atk} ❤️${s.tot.hp} 🛡️${s.tot.def})
             </div>
-            <button id="sh-best" class="gold-btn w-full py-2.5 rounded-xl text-xs font-black">${tx('equipBest')}</button>
+            <button id="sh-best" class="gold-btn min-h-12 w-full rounded-xl text-xs font-black">${tx('equipBest')}</button>
           </div>
-          <div class="lg:col-span-8">
+          <div class="lg:col-span-7">
             <div class="flex gap-2 mb-4">
-              ${['weapon', 'cape', 'pet'].map(cat => `<button data-scat="${cat}" class="flex-1 py-2.5 rounded-2xl text-xs sm:text-sm font-black ${shopCat === cat ? 'gold-btn' : 'sky-btn text-slate-200'}">${L[state.lang].cats[cat]}</button>`).join('')}
+              ${['weapon', 'cape', 'pet'].map(cat => `<button data-scat="${cat}" class="min-h-12 flex-1 rounded-2xl text-xs sm:text-sm font-black ${shopCat === cat ? 'gold-btn' : 'sky-btn text-slate-200'}">${L[state.lang].cats[cat]}</button>`).join('')}
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">${cards}</div>
           </div>
@@ -857,7 +926,12 @@ export function startGame() {
       ['weapon', 'cape', 'pet'].forEach(cat => { state.eq[cat] = Math.max(...state.own[cat]); });
       shopSpark = true; save(); toast(tx('equipBestOk')); render();
     };
-    app.querySelectorAll('[data-scat]').forEach(b => b.onclick = () => { SFX.click(); shopCat = b.dataset.scat; render(); });
+    app.querySelectorAll('[data-scat]').forEach(b => b.onclick = () => { SFX.click(); shopCat = b.dataset.scat; shopPreviewTier = null; render(); });
+    app.querySelectorAll('[data-gpreview]').forEach(b => b.onclick = () => {
+      SFX.click();
+      shopPreviewTier = +b.dataset.gpreview;
+      render();
+    });
     app.querySelectorAll('[data-geq]').forEach(b => b.onclick = () => {
       const t = +b.dataset.geq;
       if (!state.own[shopCat].includes(t)) return;
@@ -870,6 +944,9 @@ export function startGame() {
       state.stars -= it.p; state.own[shopCat].push(t); state.eq[shopCat] = t;
       shopSpark = true; SFX.buy(); checkBadges(toast); save(); render();
     });
+    mountScene3d(document.getElementById('shop-3d'), api => api.mountEquipment(
+    document.getElementById('shop-3d'), state.eq, shopCat, previewTier
+    ));
   }
 
   /* -------------------------------------------------------------------------
@@ -885,7 +962,7 @@ export function startGame() {
       boss, seen, q, ans: false, ansRes: null, hintUsed: false, elim: [],
       pHp: s.tot.hp, pMax: s.tot.hp, bHp: boss.hp, bMax: boss.hp,
       chg: 0, ult: 0, paused: false, over: false, win: false,
-      animP: '', animB: '', popP: '', popB: '', animSeq: 0
+      animP: '', animB: '', animSeq: 0, rewardEarned: false
     };
     bossKpVal = '';
     bossTimer = setInterval(() => {
@@ -897,7 +974,12 @@ export function startGame() {
       const step = (100 / (bossRun.boss.chgSec * 10)) * (enraged ? 1.25 : 1);
       bossRun.chg = Math.min(100, bossRun.chg + step);
       const bar = document.getElementById('bf-chg-bar');
-      if (bar) bar.style.width = `${bossRun.chg.toFixed(1)}%`;
+      if (bar) {
+        bar.style.width = `${bossRun.chg.toFixed(1)}%`;
+        bar.classList.toggle('is-danger', bossRun.chg >= 70);
+        bar.parentElement?.classList.toggle('is-danger', bossRun.chg >= 70);
+        bar.parentElement?.setAttribute('aria-valuenow', bossRun.chg.toFixed(0));
+      }
       const secEl = document.getElementById('bf-chg-sec');
       if (secEl) {
         const remSec = Math.max(0, ((100 - bossRun.chg) / 100) * (bossRun.boss.chgSec / (enraged ? 1.25 : 1)));
@@ -905,10 +987,23 @@ export function startGame() {
       }
       if (bossRun.chg >= 100) {
         bossRun.chg = 0;
-        if (bar) bar.style.width = '0%';
+        bossRun.animB = 'anim-lunge-l';
+        const attackSeq = ++bossRun.animSeq;
+        setTimeout(() => {
+          if (bossRun && bossRun.animSeq === attackSeq && bossRun.animB === 'anim-lunge-l') bossRun.animB = '';
+        }, 450);
+        if (bar) {
+          bar.style.width = '0%';
+          bar.classList.remove('is-danger');
+          bar.parentElement?.classList.remove('is-danger');
+          bar.parentElement?.setAttribute('aria-valuenow', '0');
+        }
         const st = getStats();
         const rawDmg = bossRun.boss.atk * (enraged ? 1.25 : 1);
         const dmg = Math.max(6, Math.round(rawDmg - st.tot.def * 0.45));
+        const blocked = Math.max(0, Math.round(rawDmg - dmg));
+        const blockedText = blocked ? ` · 🛡️ ${tx('shieldBlock')} ${blocked}` : '';
+        const damageText = `-${dmg} HP · ${tx('bossPop')}${blockedText}`;
         bossRun.pHp = Math.max(0, bossRun.pHp - dmg);
         SFX.bossHit();
         const pCard = document.getElementById('bf-p-card');
@@ -916,20 +1011,23 @@ export function startGame() {
           pCard.classList.remove('anim-hit');
           void pCard.offsetWidth;
           pCard.classList.add('anim-hit');
-          const pop = document.createElement('div');
-          pop.className = 'dmg-pop text-rose-400 text-lg';
-          pop.textContent = `${tx('bossPop')} -${dmg}`;
-          pCard.appendChild(pop);
-          setTimeout(() => pop.remove(), 860);
         }
         const pHpTxt = document.getElementById('bf-php-txt');
         if (pHpTxt) pHpTxt.textContent = `${bossRun.pHp}/${bossRun.pMax}`;
         const pHpBar = document.getElementById('bf-php-bar');
-        if (pHpBar) pHpBar.style.width = `${Math.round((bossRun.pHp / bossRun.pMax) * 100)}%`;
+        if (pHpBar) {
+          const hpPercent = Math.round((bossRun.pHp / bossRun.pMax) * 100);
+          pHpBar.style.width = `${hpPercent}%`;
+          pHpBar.classList.toggle('is-critical', hpPercent < 30);
+          pHpBar.parentElement?.setAttribute('aria-valuenow', String(hpPercent));
+        }
+        pCard?.classList.toggle('is-critical', bossRun.pHp / bossRun.pMax < 0.3);
+        updateBossLowHealth();
 
         if (bossRun.pHp <= 0) {
           bossRun.over = true; bossRun.win = false; stopTimer(); render();
-        }
+          spawnCombatFloat('boss-3d', damageText, 'hit');
+        } else spawnCombatFloat('bf-p-card', damageText, 'hit');
       }
     }, 100);
     render();
@@ -938,13 +1036,15 @@ export function startGame() {
   function viewBossList(app) {
     const s = getStats();
     const cards = BOSSES.map(b => {
-      const cleared = state.bosses.includes(b.id);
-      const prevOk = b.id === 1 || state.bosses.includes(b.id - 1);
-      const passedCnt = b.mods.filter(mid => (state.st[mid]?.c || 0) >= b.reqC).length;
-      const prereqOk = passedCnt === b.mods.length;
-      const weakMod = b.mods.find(mid => (state.st[mid]?.c || 0) < b.reqC);
+      const readiness = getBossReadiness(b, s.power);
+      const cleared = readiness.cleared;
+      const prevOk = cleared || readiness.previousCleared;
+      const passedCnt = cleared ? b.mods.length : readiness.passedCount;
+      const prereqOk = cleared || readiness.prerequisitesMet;
+      const weakMod = readiness.moduleProgress.find(progress => !progress.passed)?.moduleId;
       const weakObj = weakMod ? MODS.find(m => m.id === weakMod) : null;
-      const powerOk = s.power >= b.rec;
+      const powerOk = cleared || readiness.powerMet;
+      const masteryHint = b.mastery ? ` · ${tx('masteryReq')}` : '';
 
       return `
         <div class="p-4 rounded-3xl bg-slate-950/75 border ${cleared ? 'border-emerald-400/40' : prevOk && prereqOk ? 'border-amber-300/40' : 'border-slate-800'} flex flex-col justify-between">
@@ -953,18 +1053,20 @@ export function startGame() {
               <span class="px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-xs font-black" style="color:${b.c}">Boss #${b.id}</span>
               <span class="text-xs font-black ${powerOk ? 'text-emerald-300' : 'text-amber-300'}">${tx('rec')}: ${b.rec} (${powerOk ? tx('ready') : tx('warn')})</span>
             </div>
-            <div class="my-1">${bossSVG(b.id, b.c, 92)}</div>
             <h3 class="text-base font-black text-white text-center">${bi(b.n)}</h3>
             <p class="text-xs text-slate-300 text-center mb-2">${bi(b.sub)}</p>
+            <button data-bpreview="${b.id}" class="sky-btn w-full min-h-12 py-2 rounded-xl text-xs font-extrabold text-sky-200 mb-3">${b.id === bossPreviewId ? '◉ ' : ''}${state.lang === 'zh' ? '3D 預覽' : '3D Preview'}</button>
             <div class="text-center text-[11px] font-bold text-slate-400 mb-3">
-              ${tx('prereqPre')}${b.reqC}${tx('prereqSuf')} · ${tx('passedMods')}: <span class="${prereqOk ? 'text-emerald-300' : 'text-amber-300'} font-black">${passedCnt}/${b.mods.length}</span>
+              ${tx('prereqPre')}${b.reqC}${tx('prereqSuf')}${masteryHint} · ${tx('passedMods')}: <span class="${prereqOk ? 'text-emerald-300' : 'text-amber-300'} font-black">${passedCnt}/${b.mods.length}</span>
             </div>
           </div>
           <div>
             ${!prevOk
               ? `<button disabled class="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-bold text-slate-500">${tx('locked')}</button>`
               : !prereqOk && weakObj
-                ? `<button data-btrain="${weakObj.id}|${b.reqC}" class="sky-btn w-full py-2.5 rounded-xl text-xs font-extrabold text-amber-200">${tx('goTrain')} ${weakObj.code} (${tx('needMore')} ${b.reqC - (state.st[weakObj.id]?.c || 0)} ${tx('qUnit')})</button>`
+                ? `<button data-btrain="${weakObj.id}|${b.reqC}|${b.mastery ? 1 : 0}" class="sky-btn w-full py-2.5 rounded-xl text-xs font-extrabold text-amber-200">${tx('goTrain')} ${weakObj.code} (${b.mastery ? tx('masteryTrain') : `${tx('needMore')} ${Math.max(0, b.reqC - (state.st[weakObj.id]?.c || 0))} ${tx('qUnit')}`})</button>`
+                : !powerOk
+                  ? `<button disabled class="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-bold text-amber-300">${tx('needPower')}${b.rec - s.power}${tx('powerShort')}</button>`
                 : `<button data-bfight="${b.id}" class="${cleared ? 'sky-btn text-emerald-200' : 'gold-btn'} w-full py-2.5 rounded-xl text-xs sm:text-sm font-black">${cleared ? `${tx('def')} · ${tx('refight')}` : `${tx('fight')} (+${b.rw}⭐)`}</button>`}
           </div>
         </div>`;
@@ -979,16 +1081,40 @@ export function startGame() {
           </div>
           <span class="px-3 py-1.5 rounded-xl bg-indigo-950 border border-amber-300/35 text-xs font-black text-amber-200">⚡ ${tx('yours')}: ${s.power}</span>
         </div>
+        <div class="scene3d-host boss-scene mb-2" id="boss-preview-3d" aria-label="3D boss preview"></div>
+        <p class="text-center text-sm font-black text-amber-100 mb-5">${bi(BOSSES.find(b => b.id === bossPreviewId)?.n || BOSSES[0].n)} · ${state.lang === 'zh' ? '拖曳旋轉檢視' : 'Drag to rotate and inspect'}</p>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">${cards}</div>
       </section>`;
 
+    app.querySelectorAll('[data-bpreview]').forEach(button => button.onclick = () => {
+      SFX.click();
+      bossPreviewId = +button.dataset.bpreview;
+      render();
+    });
+    const previewBoss = BOSSES.find(b => b.id === bossPreviewId) || BOSSES[0];
+    mountScene3d(document.getElementById('boss-preview-3d'), api => api.mountBossPreview(
+      document.getElementById('boss-preview-3d'), previewBoss
+    ));
     app.querySelectorAll('[data-btrain]').forEach(b => b.onclick = () => {
-      const [mid, req] = b.dataset.btrain.split('|');
-      SFX.click(); startIsland(mid); toast(`${tx('trainToastPre')}${req}${tx('trainToastSuf')}`);
+      const [mid, req, mastery] = b.dataset.btrain.split('|');
+      SFX.click(); startIsland(mid);
+      toast(mastery === '1'
+        ? `${tx('trainMasteryToastPre')}${req}${tx('trainMasteryToastSuf')}`
+        : `${tx('trainToastPre')}${req}${tx('trainToastSuf')}`);
     });
     app.querySelectorAll('[data-bfight]').forEach(b => b.onclick = () => {
       const boss = BOSSES.find(x => x.id === +b.dataset.bfight);
-      if (boss) { SFX.click(); startBossBattle(boss); }
+      if (!boss) return;
+      const readiness = getBossReadiness(boss);
+      if (!readiness.canChallenge) {
+        const message = !readiness.previousCleared
+          ? tx('locked')
+          : !readiness.prerequisitesMet ? tx('lockedPrereq')
+            : `${tx('needPower')}${Math.max(0, boss.rec - getStats().power)}${tx('powerShort')}`;
+        toast(message, true);
+        return;
+      }
+      SFX.click(); startBossBattle(boss);
     });
   }
 
@@ -998,11 +1124,12 @@ export function startGame() {
     if (r.over) {
       const b = r.boss;
       app.innerHTML = `
-        <section class="card rounded-3xl p-6 max-w-lg mx-auto text-center">
+        <section class="card rounded-3xl p-5 max-w-3xl mx-auto text-center">
+          <div class="scene3d-host boss-scene mb-4" id="boss-3d" aria-label="3D boss arena"></div>
           <div class="text-5xl mb-2">${r.win ? '👑' : '💫'}</div>
           <h2 class="text-2xl font-black ${r.win ? 'text-amber-200' : 'text-rose-200'} mb-1">${r.win ? tx('winT') : tx('loseT')}</h2>
           <p class="text-xs sm:text-sm text-slate-300 mb-4">${r.win ? tx('winS') : tx('loseS')}</p>
-          ${r.win ? `<div class="inline-block px-5 py-2 rounded-2xl bg-amber-400/20 border border-amber-300/50 text-lg font-black text-amber-200 mb-5">${tx('reward')}: +${b.rw}⭐</div>` : ''}
+          ${r.win ? `<div class="inline-block px-5 py-2 rounded-2xl bg-amber-400/20 border border-amber-300/50 text-lg font-black text-amber-200 mb-5">${r.rewardEarned ? `${tx('reward')}: +${b.rw}⭐` : tx('repeatNoReward')}</div>` : ''}
           <div class="flex justify-center gap-3">
             <button id="bf-back" class="sky-btn px-5 py-2.5 rounded-2xl text-sm font-bold text-slate-200">${tx('backBoss')}</button>
             ${!r.win ? `<button id="bf-retry" class="gold-btn px-5 py-2.5 rounded-2xl text-sm font-black">${tx('refight')}</button>` : ''}
@@ -1011,85 +1138,101 @@ export function startGame() {
       document.getElementById('bf-back').onclick = () => { SFX.click(); bossRun = null; render(); };
       const retry = document.getElementById('bf-retry');
       if (retry) retry.onclick = () => { SFX.click(); startBossBattle(b); };
+      mountScene3d(document.getElementById('boss-3d'), api => api.mountBossArena(
+        document.getElementById('boss-3d'), b, () => r
+      ));
       return;
     }
 
     const b = r.boss, q = r.q, svg = q.svgBi ? q.svgBi[state.lang] : '';
     const diagram = q.diagram ? renderGeometryDiagram(q.diagram, state.lang, 'base', q.scaffold?.visual) : '';
     const largeGeometry = ['m12', 'm13', 'm14'].includes(q.modId);
+    const m = MODS.find(x => x.id === q.modId) || MODS[0];
     const numAns = getNumAnswer(q), useKp = r.ans && r.ansRes ? r.ansRes.viaKp : Boolean(numAns && bossKp);
     const enraged = r.bHp <= r.bMax * 0.35;
     const remSec = Math.max(0, ((100 - r.chg) / 100) * (b.chgSec / (enraged ? 1.25 : 1)));
+    const hpPercent = Math.round((r.pHp / r.pMax) * 100);
 
     app.innerHTML = `
-      <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
-        <button id="bf-exit" class="sky-btn px-4 py-2 rounded-xl text-sm font-bold text-slate-200">${tx('backBoss')}</button>
-        <div class="flex items-center gap-2">
-          <button id="bf-hint" ${r.hintUsed || r.ans ? 'disabled' : ''} class="sky-btn px-3.5 py-2 rounded-xl text-xs font-extrabold text-amber-200 disabled:opacity-45">${tx('hint')}</button>
-          <button id="bf-ult" ${r.ult < 100 || r.ans ? 'disabled' : ''} class="${r.ult >= 100 ? 'gold-btn animate-pulse' : 'sky-btn text-slate-400'} px-3.5 py-2 rounded-xl text-xs font-black">${tx('ult')} (${r.ult}%)</button>
-          <button id="bf-sp" class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${spOpen ? 'gold-btn' : 'sky-btn text-amber-200'}">${tx('spBtn')}</button>
-        </div>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
-        <div id="bf-p-card" class="card rounded-2xl p-3.5 relative ${r.animP}">
-          ${r.popP ? `<div class="dmg-pop text-emerald-300 text-lg">${r.popP}</div>` : ''}
-          <div class="flex items-center gap-3">
-            <div class="w-16 h-16 shrink-0">${renderPrinceSVG(state.eq, 64, r.ult >= 100)}</div>
-            <div class="flex-1 min-w-0">
-              <div class="flex justify-between text-xs font-black mb-1"><span class="text-amber-200">${escHtml(state.stu.name || 'TWSPS Leader')}</span><span id="bf-php-txt" class="text-emerald-300">${r.pHp}/${r.pMax}</span></div>
-              <div class="h-2.5 rounded-full bg-slate-800 overflow-hidden mb-1.5"><div id="bf-php-bar" class="h-full bg-emerald-400 transition-all" style="width:${Math.round((r.pHp / r.pMax) * 100)}%"></div></div>
-              <div class="text-[11px] font-bold text-violet-200">🌟 ${tx('ult')}: ${r.ult}%</div>
-            </div>
+      <div class="boss-combat-screen">
+        <div id="boss-low-health" class="boss-low-health-vignette ${hpPercent < 30 ? 'is-visible' : ''}" aria-hidden="true"></div>
+        <div class="boss-toolbar flex flex-wrap justify-between items-center gap-2 mb-3">
+          <button id="bf-exit" class="sky-btn min-h-12 px-4 rounded-xl text-sm font-bold text-slate-200">${tx('backBoss')}</button>
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <button id="bf-hint" ${r.hintUsed || r.ans ? 'disabled' : ''} class="sky-btn min-h-12 px-3.5 rounded-xl text-xs font-extrabold text-amber-200 disabled:opacity-45">${tx('hint')}</button>
+            <button id="bf-ult" ${r.ult < 100 || r.ans ? 'disabled' : ''} class="${r.ult >= 100 ? 'gold-btn animate-pulse' : 'sky-btn text-slate-400'} min-h-12 px-3.5 rounded-xl text-xs font-black">${tx('ult')} (${r.ult}%)</button>
+            <button id="bf-sp" class="min-h-12 px-3.5 rounded-xl text-xs font-extrabold ${spOpen ? 'gold-btn' : 'sky-btn text-amber-200'}">${tx('spBtn')}</button>
           </div>
         </div>
 
-        <div id="bf-b-card" class="card rounded-2xl p-3.5 relative ${r.animB}">
-          ${r.popB ? `<div class="dmg-pop text-amber-300 text-lg">${r.popB}</div>` : ''}
-          <div class="flex items-center gap-3">
-            <div class="w-16 h-16 shrink-0">${bossSVG(b.id, b.c, 64)}</div>
-            <div class="flex-1 min-w-0">
-              <div class="flex justify-between text-xs font-black mb-1"><span class="text-rose-200 truncate">${bi(b.n)} ${enraged ? tx('enraged') : ''}</span><span class="text-rose-300">${r.bHp}/${r.bMax}</span></div>
-              <div class="h-2.5 rounded-full bg-slate-800 overflow-hidden mb-1.5"><div class="h-full bg-rose-500 transition-all" style="width:${Math.round((r.bHp / r.bMax) * 100)}%"></div></div>
-              <div class="flex items-center gap-2 text-[11px] font-bold text-amber-200">
-                <span>⏱️ ${tx('charge')}: <span id="bf-chg-sec">${r.paused ? tx('pausedTag') : `${remSec.toFixed(1)}s`}</span></span>
-                <div class="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden"><div id="bf-chg-bar" class="h-full bg-amber-400" style="width:${r.chg.toFixed(1)}%"></div></div>
+        <div class="boss-battle-grid">
+          <section class="boss-arena-column" aria-label="${state.lang === 'zh' ? '戰鬥狀態' : 'Battle status'}">
+            <div id="bf-b-card" class="boss-unit-card boss-unit-card-boss ${r.animB}">
+              <div class="boss-unit-avatar">${bossSVG(b.id, b.c, 50)}</div>
+              <div class="boss-unit-content">
+                <div class="boss-unit-heading"><span class="boss-unit-name">${bi(b.n)}</span>${enraged ? `<span class="boss-enraged-tag">${tx('enraged')}</span>` : ''}<span class="boss-unit-hp">${r.bHp}/${r.bMax}</span></div>
+                <div class="boss-health-track" role="progressbar" aria-label="${state.lang === 'zh' ? '魔王生命值' : 'Boss health'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round((r.bHp / r.bMax) * 100)}">
+                  <div class="boss-health-fill boss-health-fill-boss" style="width:${Math.round((r.bHp / r.bMax) * 100)}%"></div>
+                </div>
+                <div class="boss-charge-heading"><span>⏱ ${tx('charge')}</span><strong id="bf-chg-sec">${r.paused ? tx('pausedTag') : `${remSec.toFixed(1)}s`}</strong></div>
+                <div id="bf-chg-track" class="boss-charge-track ${r.chg >= 70 && !r.paused ? 'is-danger' : ''}" role="progressbar" aria-label="${tx('charge')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${r.chg.toFixed(0)}">
+                  <div id="bf-chg-bar" class="boss-charge-fill ${r.chg >= 70 && !r.paused ? 'is-danger' : ''}" style="width:${r.chg.toFixed(1)}%"></div>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      </div>
 
-      <div class="grid grid-cols-1 ${spOpen ? 'lg:grid-cols-12' : ''} gap-4 items-stretch">
-        <div class="${spOpen ? 'lg:col-span-7' : 'max-w-3xl mx-auto w-full'} card rounded-3xl p-5">
+            <div class="scene3d-host boss-scene boss-fight-scene" id="boss-3d" aria-label="${state.lang === 'zh' ? '3D 魔王競技場' : '3D boss arena'}">
+              <div class="scene-fallback">${bossSVG(b.id, b.c, 100)}</div>
+            </div>
+
+            <div id="bf-p-card" class="boss-unit-card boss-unit-card-player ${r.animP} ${hpPercent < 30 ? 'is-critical' : ''}">
+              <div class="boss-unit-avatar player-avatar">${renderPrinceSVG(state.eq, 54, r.ult >= 100)}</div>
+              <div class="boss-unit-content">
+                <div class="boss-unit-heading"><span class="boss-unit-name">${escHtml(state.stu.name || 'TWSPS Leader')}</span><span id="bf-php-txt" class="boss-unit-hp">${r.pHp}/${r.pMax}</span></div>
+                <div class="boss-health-track" role="progressbar" aria-label="${state.lang === 'zh' ? '玩家生命值' : 'Player health'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${hpPercent}">
+                  <div id="bf-php-bar" class="boss-health-fill boss-health-fill-player ${hpPercent < 30 ? 'is-critical' : ''}" style="width:${hpPercent}%"></div>
+                </div>
+                <div class="boss-ultimate-heading"><span>🌟 ${tx('ult')}</span><strong>${r.ult}%</strong></div>
+                <div class="boss-ultimate-track"><div style="width:${r.ult}%"></div></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="battle-question-card">
+            <div class="battle-question-heading"><span>${state.lang === 'zh' ? '🧠 挑戰題目' : '🧠 CHALLENGE QUESTION'}</span><span class="battle-module-chip">${m.code}</span></div>
+              <div class="grid gap-3 items-stretch">
+                <div class="battle-question-content">
           <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-700/60">
-            <span class="text-xs font-black text-amber-200">${useKp ? tx('bossKpOn') : ''}</span>
-            ${numAns && !r.ans ? `<button id="bf-kp" class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-sky-200">${bossKp ? tx('mcMode') : tx('kpOn')}</button>` : ''}
+            <span class="text-xs font-black text-indigo-700">${useKp ? tx('bossKpOn') : ''}</span>
+            ${numAns && !r.ans ? `<button id="bf-kp" class="sky-btn min-h-12 px-3 rounded-xl text-xs font-extrabold text-sky-200">${bossKp ? tx('mcMode') : tx('kpOn')}</button>` : ''}
           </div>
-          <p class="text-base sm:text-lg font-bold text-white mb-4">${bi(q.q)}</p>
-          ${diagram ? `<div class="mb-4 ${largeGeometry ? 'p-1' : 'p-3'} rounded-2xl bg-slate-950/60 border border-slate-700/70">${diagram}</div>` : ''}
-          ${svg ? `<div class="mb-4 p-3 rounded-2xl bg-slate-950/60 border border-slate-700/70">${svg}</div>` : ''}
-          ${r.hintUsed ? `<div class="mb-4 p-3 rounded-2xl bg-amber-950/45 border border-amber-400/45 text-xs sm:text-sm text-amber-100"><strong>${tx('hintLabel')}</strong>${bi(getFirstStepHint(q))}</div>` : ''}
+          <p class="battle-question-text">${bi(q.q)}</p>
+          ${diagram ? `<div class="battle-question-visual mb-3 ${largeGeometry ? 'p-1' : 'p-3'} rounded-2xl border border-slate-300">${diagram}</div>` : ''}
+          ${svg ? `<div class="battle-question-visual mb-3 p-3 rounded-2xl border border-slate-300">${svg}</div>` : ''}
+          ${r.hintUsed ? `<div class="mb-3 p-3 rounded-2xl bg-amber-50 border border-amber-300 text-sm text-amber-950"><strong>${tx('hintLabel')}</strong>${bi(getFirstStepHint(q))}</div>` : ''}
           ${useKp ? keypadHTML(numAns.includes('...'), r.ans, r.ans && r.ansRes ? r.ansRes.userDisp : bossKpVal) : `
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+            <div class="battle-answer-grid">
               ${q.opts.map((o, i) => {
                 const elim = r.elim.includes(i);
-                let cls = `sky-btn p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base ${elim ? 'opacity-25 line-through text-slate-500' : 'text-white'} flex items-center gap-3`;
-                if (r.ans && r.ansRes) {
-                  if (i === q.ansIdx) cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-emerald-100 bg-emerald-700/70 border-2 border-emerald-300 flex items-center gap-3';
-                  else if (i === r.ansRes.chIdx) cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-rose-100 bg-rose-800/70 border-2 border-rose-300 flex items-center gap-3';
-                  else cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-slate-400 bg-slate-900/40 border border-slate-800 flex items-center gap-3';
-                }
-                return `<button data-bo="${i}" ${elim || r.ans ? 'disabled' : ''} class="${cls}"><span class="w-7 h-7 rounded-full bg-slate-900 border border-amber-300/40 text-amber-200 text-xs font-black flex items-center justify-center shrink-0">${'ABCD'[i]}</span><span>${bi(o)}</span></button>`;
+                const correct = r.ans && r.ansRes && i === q.ansIdx;
+                const wrong = r.ans && r.ansRes && i === r.ansRes.chIdx && !r.ansRes.ok;
+                const cls = `battle-answer ${elim ? 'is-eliminated' : ''} ${correct ? 'is-correct' : ''} ${wrong ? 'is-wrong' : ''}`;
+                return `<button data-bo="${i}" ${elim || r.ans ? 'disabled' : ''} class="${cls}"><span class="battle-answer-letter">${'ABCD'[i]}</span><span class="battle-answer-copy">${bi(o)}</span>${correct ? '<span class="battle-answer-mark">✓</span>' : wrong ? '<span class="battle-answer-mark">✕</span>' : ''}</button>`;
               }).join('')}
             </div>`}
-          <div id="bf-fb" class="hidden rounded-2xl p-4 border mb-4 text-xs sm:text-sm"></div>
-          <div class="flex justify-end"><button id="bf-nx" class="hidden gold-btn px-6 py-3 rounded-2xl text-sm">${tx('next')}</button></div>
+          <div id="bf-fb" class="hidden rounded-2xl p-4 border mt-3 text-sm" role="status" aria-live="polite"></div>
+          <div class="flex justify-end mt-3"><button id="bf-nx" class="hidden gold-btn min-h-12 px-6 rounded-2xl text-sm">${tx('next')}</button></div>
+              </div>
+              ${spOpen ? `<div id="bf-sp-box">${spHTML()}</div>` : ''}
+            </div>
+          </section>
         </div>
-        ${spOpen ? `<div id="bf-sp-box" class="lg:col-span-5">${spHTML()}</div>` : ''}
       </div>`;
 
     if (spOpen) spInst = new Scratchpad(document.getElementById('bf-sp-box'), bi(q.q), svg);
+    mountScene3d(document.getElementById('boss-3d'), api => api.mountBossArena(
+      document.getElementById('boss-3d'), b, () => r
+    ));
     document.getElementById('bf-exit').onclick = () => { SFX.click(); stopTimer(); bossRun = null; render(); };
     document.getElementById('bf-sp').onclick = () => { SFX.click(); spOpen = !spOpen; render(); };
     const kpBtn = document.getElementById('bf-kp');
@@ -1114,15 +1257,17 @@ export function startGame() {
       r.bHp = Math.max(0, r.bHp - dmg);
       r.pHp = Math.min(r.pMax, r.pHp + heal);
       r.animP = 'anim-lunge-r'; r.animB = 'anim-hit';
-      r.popB = `${tx('ultPop')} -${dmg}`; r.popP = `+${heal}❤️`;
       SFX.ult();
-      const seqU = ++r.animSeq; setTimeout(() => { if (bossRun && bossRun.animSeq === seqU) { bossRun.animP = ''; bossRun.animB = ''; bossRun.popP = ''; bossRun.popB = ''; } }, 850);
+      const seqU = ++r.animSeq; setTimeout(() => { if (bossRun && bossRun.animSeq === seqU) { bossRun.animP = ''; bossRun.animB = ''; } }, 850);
       if (r.bHp <= 0) {
         r.over = true; r.win = true; stopTimer();
-        if (!state.bosses.includes(b.id)) state.bosses.push(b.id);
-        state.stars += b.rw; SFX.win(); spawnStarShower(32); checkBadges(toast); save();
+        r.rewardEarned = recordBossVictory(b);
+        SFX.win(); if (r.rewardEarned) spawnStarShower(32); checkBadges(toast); save();
       }
       render();
+      spawnCombatFloat(r.over ? 'boss-3d' : 'bf-b-card', `-${dmg} · ${tx('ultPop')}`, 'critical');
+      if (heal > 0 && !r.over) spawnCombatFloat('bf-p-card', `+${heal} ❤️`, 'heal');
+      updateBossLowHealth();
     };
 
     const fb = document.getElementById('bf-fb'), nx = document.getElementById('bf-nx');
@@ -1142,6 +1287,9 @@ export function startGame() {
 
     function finishBossQ(ok, viaKp, userDisp = '', chIdx = -1) {
       r.ans = true; r.paused = true;
+      let floatText = '';
+      let floatKind = 'damage';
+      let floatTarget = '';
       const m = MODS.find(x => x.id === q.modId) || MODS[0];
       state.totA++; state.st[m.id].t++;
       recordSubAttempt(q, ok);
@@ -1154,30 +1302,43 @@ export function startGame() {
         r.bHp = Math.max(0, r.bHp - dmg);
         r.ult = Math.min(100, r.ult + 35);
         r.animP = 'anim-lunge-r'; r.animB = 'anim-hit';
-        r.popB = `${isCrit ? tx('crit') : (viaKp ? tx('bossKpBoost') : '')} -${dmg}`;
+        floatText = `-${dmg} ${isCrit ? `· 💥 ${tx('crit')}` : viaKp ? `· 🛡️ ${tx('bossKpBoost')}` : '⚔️'}`;
+        floatKind = isCrit ? 'critical' : 'damage';
+        floatTarget = 'bf-b-card';
         isCrit ? SFX.crit() : SFX.atk();
-        const seqW = ++r.animSeq; setTimeout(() => { if (bossRun && bossRun.animSeq === seqW) { bossRun.animP = ''; bossRun.animB = ''; bossRun.popB = ''; } }, 850);
+        const seqW = ++r.animSeq; setTimeout(() => { if (bossRun && bossRun.animSeq === seqW) { bossRun.animP = ''; bossRun.animB = ''; } }, 850);
         if (r.bHp <= 0) {
           r.over = true; r.win = true; stopTimer();
-          if (!state.bosses.includes(b.id)) state.bosses.push(b.id);
-          state.stars += b.rw; SFX.win(); spawnStarShower(32); checkBadges(toast); save(); render(); return;
+          r.rewardEarned = recordBossVictory(b);
+          SFX.win(); if (r.rewardEarned) spawnStarShower(32); checkBadges(toast); save(); render();
+          spawnCombatFloat('boss-3d', floatText, floatKind);
+          return;
         }
         r.ansRes = { ok: true, viaKp, userDisp, chIdx, dmg };
       } else {
         state.streak = 0; recordMistake(q, chIdx >= 0 ? q.opts[chIdx] : userDisp);
         const s = getStats();
-        const dmg = Math.max(6, Math.round(b.atk * 0.75 - s.tot.def * 0.4));
+        const incomingDmg = b.atk * 0.75;
+        const rawDmg = incomingDmg - s.tot.def * 0.4;
+        const dmg = Math.max(6, Math.round(rawDmg));
+        const blocked = Math.max(0, Math.round(incomingDmg - dmg));
         r.pHp = Math.max(0, r.pHp - dmg);
         r.animB = 'anim-lunge-l'; r.animP = 'anim-hit';
-        r.popP = `-${dmg}`;
+        floatText = `-${dmg} HP${blocked ? ` · 🛡️ ${tx('shieldBlock')} ${blocked}` : ''}`;
+        floatKind = 'hit';
+        floatTarget = 'bf-p-card';
         SFX.bossHit();
-        const seqL = ++r.animSeq; setTimeout(() => { if (bossRun && bossRun.animSeq === seqL) { bossRun.animB = ''; bossRun.animP = ''; bossRun.popP = ''; } }, 850);
+        const seqL = ++r.animSeq; setTimeout(() => { if (bossRun && bossRun.animSeq === seqL) { bossRun.animB = ''; bossRun.animP = ''; } }, 850);
         if (r.pHp <= 0) {
-          r.over = true; r.win = false; stopTimer(); checkBadges(toast); save(); render(); return;
+          r.over = true; r.win = false; stopTimer(); checkBadges(toast); save(); render();
+          spawnCombatFloat('boss-3d', floatText, floatKind);
+          return;
         }
         r.ansRes = { ok: false, viaKp, userDisp, chIdx, dmg };
       }
       checkBadges(toast); save(); render();
+      if (floatText) spawnCombatFloat(floatTarget, floatText, floatKind);
+      updateBossLowHealth();
     }
 
     if (useKp) {
@@ -1214,7 +1375,7 @@ export function startGame() {
       onSpNextQ();
       r.q = makeUniqueQ(pick(b.mods), r.seen);
       r.ans = false; r.ansRes = null; r.hintUsed = false; r.elim = []; r.paused = false;
-      r.animP = ''; r.animB = ''; r.popP = ''; r.popB = '';
+      r.animP = ''; r.animB = '';
       bossKpVal = '';
       render();
     };
@@ -1232,12 +1393,14 @@ export function startGame() {
 
   function buildSaveCode() {
     const compact = {
-      v: 6,
+      v: 7,
       updatedAt: state.updatedAt || Date.now(),
       stars: state.stars, own: state.own, eq: state.eq, st: state.st,
       streak: state.streak, bestStreak: state.bestStreak, totC: state.totC, totA: state.totA,
       perfectRounds: state.perfectRounds, revCleared: state.revCleared,
       bosses: state.bosses, claimedQ: state.claimedQ, dailyCnt: state.dailyCnt,
+      dailyDate: state.dailyDate, dailyCorrect: state.dailyCorrect, dailyClaimed: state.dailyClaimed,
+      recentAttempts: state.recentAttempts,
       subErr: state.subErr, subStats: state.subStats, scaffoldStats: state.scaffoldStats,
       badges: state.badges, stu: state.stu,
       mistakes: state.mistakes.slice(0, 12).map(m => ({ ...m, svgBi: null }))

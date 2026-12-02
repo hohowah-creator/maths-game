@@ -28,6 +28,8 @@ python3 -m http.server 8000
 
 Open [http://localhost:8000](http://localhost:8000) for the student game or [http://localhost:8000/teacher.html](http://localhost:8000/teacher.html) for the teacher dashboard. Stop the server with `Ctrl+C`.
 
+The student game loads Three.js and its OrbitControls add-on from jsDelivr using the import map in `index.html`. The 3D islands, boss arena, and equipment previews are generated in code; no 3D model assets are required. If WebGL or the Three.js CDN is unavailable, the existing 2D game views remain available.
+
 ## Tests
 
 Run the teacher data boundary tests:

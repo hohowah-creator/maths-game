@@ -77,8 +77,8 @@
     { id: 6, mods: ['m6', 'm7'], reqC: 7, hp: 1350, atk: 166, rec: 780, rw: 550, chgSec: 16, c: '#c084fc', n: { zh: '星橋數論織夢者', en: 'Starbridge Number Weaver' }, sub: { zh: 'M6 因倍數 ＋ M7 公因倍數（進階）', en: 'M6 & M7 (Advanced)' } },
     { id: 7, mods: ['m9', 'm10'], reqC: 6, hp: 1750, atk: 205, rec: 980, rw: 680, chgSec: 15, c: '#2dd4bf', n: { zh: '霓虹時算斯芬克斯', en: 'Neon Chrono Sphinx' }, sub: { zh: 'M9 棒形圖 ＋ 4B M1 四則（初階）', en: 'M9 & 4B M1 (Novice)' } },
     { id: 8, mods: ['m9', 'm10'], reqC: 8, hp: 2250, atk: 250, rec: 1200, rw: 840, chgSec: 15, c: '#fb923c', n: { zh: '聖殿律令大祭司', en: 'Temple Law Hierophant' }, sub: { zh: 'M9 棒形圖 ＋ 4B M1 四則（進階）', en: 'M9 & 4B M1 (Advanced)' } },
-    { id: 9, mods: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14'], reqC: 6, hp: 2850, atk: 300, rec: 1420, rw: 1050, chgSec: 14, c: '#818cf8', n: { zh: '混沌星域審判官', en: 'Chaos Astral Inquisitor' }, sub: { zh: '全 14 大單元綜合試煉', en: 'All 14 Modules Trial' } },
-    { id: 10, mods: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14'], reqC: 8, hp: 3650, atk: 355, rec: 1600, rw: 1500, chgSec: 14, c: '#f43f5e', n: { zh: '星蝕虛空巨龍王', en: 'Eclipse Void Dragon King' }, sub: { zh: '終極領袖考驗：全 14 大單元', en: 'Ultimate Trial: All 14 Modules' } }
+    { id: 9, mods: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14'], reqC: 8, mastery: { attempts: 10, correct: 8, subTypes: 2 }, hp: 2850, atk: 300, rec: 1420, rw: 1050, chgSec: 14, c: '#818cf8', n: { zh: '混沌星域審判官', en: 'Chaos Astral Inquisitor' }, sub: { zh: '全 14 大單元綜合試煉', en: 'All 14 Modules Trial' } },
+    { id: 10, mods: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14'], reqC: 12, mastery: { attempts: 10, correct: 8, subTypes: 2 }, hp: 3650, atk: 355, rec: 1600, rw: 1500, chgSec: 14, c: '#f43f5e', n: { zh: '星蝕虛空巨龍王', en: 'Eclipse Void Dragon King' }, sub: { zh: '終極領袖考驗：全 14 大單元', en: 'Ultimate Trial: All 14 Modules' } }
   ];
 
 export const SUB_NAMES = {

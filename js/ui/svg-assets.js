@@ -74,10 +74,16 @@ export function islandSVG(id, c) {
       m2: `<path d="M32,44 Q50,14 68,44 Z" fill="#065f46" stroke="#34d399" stroke-width="1.8"/><path d="M48,22 Q52,38 50,62" fill="none" stroke="#6ee7b7" stroke-width="7" stroke-linecap="round"/>`,
       m3: `<polygon points="36,44 44,18 52,44" fill="#0284c7" stroke="#bae6fd" stroke-width="1.5"/><polygon points="48,44 56,10 64,44" fill="#38bdf8" stroke="#e0f2fe" stroke-width="1.5"/>`,
       m4: `<polygon points="34,44 48,20 62,44" fill="#f472b6" stroke="#fbcfe8" stroke-width="1.5"/><rect x="54" y="26" width="14" height="14" fill="#fbbf24" transform="rotate(-14 61 33)"/>`,
+      m5: `<path d="M50,8 L55,30 L72,16 L60,35 L84,34 L62,42 L78,60 L57,49 L50,72 L45,49 L24,60 L40,42 L16,34 L40,35 L28,16 L45,30 Z" fill="#facc15" stroke="#fff7ae" stroke-width="1.5"/><circle cx="50" cy="40" r="8" fill="#fff7ae" stroke="#b45309" stroke-width="2"/><path d="M50,19 L54,39 L50,35 L46,39 Z" fill="#ef4444"/><path d="M50,61 L46,41 L50,45 L54,41 Z" fill="#38bdf8"/>`,
       m6: `<rect x="46" y="28" width="8" height="16" rx="3" fill="#ecfccb"/><path d="M32,30 C32,14 68,14 68,30 Z" fill="#84cc16" stroke="#d9f99d" stroke-width="1.6"/><circle cx="44" cy="23" r="2.8" fill="#fef08a"/><circle cx="57" cy="22" r="3" fill="#fef08a"/>`,
       m7: `<rect x="28" y="22" width="8" height="22" rx="2" fill="#7c3aed" stroke="#e9d5ff" stroke-width="1.4"/><rect x="64" y="22" width="8" height="22" rx="2" fill="#7c3aed" stroke="#e9d5ff" stroke-width="1.4"/><path d="M32,26 Q50,10 68,26" fill="none" stroke="#fde047" stroke-width="2.5"/>`,
+      m8: `<path d="M30,13 L39,22 L30,31 L21,22 Z M70,13 L79,22 L70,31 L61,22 Z M30,35 L39,44 L30,53 L21,44 Z M70,35 L79,44 L70,53 L61,44 Z" fill="#7c2d12" stroke="#fed7aa" stroke-width="1.5"/><path d="M27,22 H33 M70,19 V25 M27,44 H33 M67,44 H73" stroke="#fff7ed" stroke-width="2.5" stroke-linecap="round"/><path d="M43,26 Q50,18 57,26 L54,36 H46 Z" fill="#fb923c" stroke="#ffedd5" stroke-width="1.5"/><path d="M46,37 H54 L58,44 H42 Z" fill="#f97316"/>`,
       m9: `<rect x="32" y="28" width="9" height="16" rx="2" fill="#14b8a6"/><rect x="45" y="14" width="10" height="30" rx="2" fill="#2dd4bf"/><rect x="59" y="22" width="9" height="22" rx="2" fill="#38bdf8"/>`,
-      m10: `<polygon points="32,26 50,10 68,26" fill="#fb923c" stroke="#ffedd5" stroke-width="1.6"/><rect x="38" y="26" width="5" height="18" fill="#fed7aa"/><rect x="47.5" y="26" width="5" height="18" fill="#fed7aa"/><rect x="57" y="26" width="5" height="18" fill="#fed7aa"/>`
+      m10: `<polygon points="32,26 50,10 68,26" fill="#fb923c" stroke="#ffedd5" stroke-width="1.6"/><rect x="38" y="26" width="5" height="18" fill="#fed7aa"/><rect x="47.5" y="26" width="5" height="18" fill="#fed7aa"/><rect x="57" y="26" width="5" height="18" fill="#fed7aa"/>`,
+      m11: `<path d="M50,8 L68,21 L63,42 L50,51 L37,42 L32,21 Z" fill="#2563eb" stroke="#bfdbfe" stroke-width="2"/><path d="M50,8 V51 M32,21 L63,42 M68,21 L37,42" stroke="#93c5fd" stroke-width="1.5"/><circle cx="50" cy="30" r="7" fill="#dbeafe" opacity=".9"/><text x="50" y="66" text-anchor="middle" fill="#fff" font-size="12" font-weight="900">0.25</text>`,
+      m12: `<path d="M31,16 H69 V48 H31 Z" fill="#881337" stroke="#fecdd3" stroke-width="2"/><path d="M35,21 H65 V43 H35 Z" fill="none" stroke="#fb7185" stroke-width="1.8" stroke-dasharray="3 2"/><path d="M31,12 V8 M69,12 V8 M27,16 H23 M27,48 H23" stroke="#fde68a" stroke-width="2"/><path d="M31,10 H69 M25,16 V48" stroke="#fde68a" stroke-width="1.5"/><path d="M48,31 L56,31 M52,27 V35" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>`,
+      m13: `<path d="M29,14 H71 V52 H29 Z" fill="#4c1d95" stroke="#ddd6fe" stroke-width="2"/><path d="M43,14 V52 M57,14 V52 M29,27 H71 M29,40 H71" stroke="#c4b5fd" stroke-width="1.5"/><rect x="30" y="15" width="12" height="11" fill="#f0abfc"/><rect x="44" y="28" width="12" height="11" fill="#a78bfa"/><rect x="58" y="41" width="12" height="10" fill="#67e8f9"/><path d="M25,56 H75" stroke="#fff" stroke-width="2" stroke-linecap="round"/>`,
+      m14: `<path d="M30,46 V18 M30,46 H75" stroke="#e0f2fe" stroke-width="2"/><rect x="37" y="34" width="8" height="12" rx="1" fill="#22d3ee"/><rect x="49" y="26" width="8" height="20" rx="1" fill="#38bdf8"/><rect x="61" y="13" width="8" height="33" rx="1" fill="#a78bfa"/><path d="M40,31 L53,23 L65,10" fill="none" stroke="#fef08a" stroke-width="2" stroke-dasharray="2 2"/><circle cx="65" cy="10" r="3" fill="#fef08a"/>`
     }[id];
     return `<svg viewBox="0 0 100 72" class="w-20 h-16 mx-auto drop-shadow">
       <path d="M18,44 L82,44 L68,60 L50,68 L32,60 Z" fill="#1e294a" stroke="${c}" stroke-width="1.6"/>
@@ -85,6 +91,44 @@ export function islandSVG(id, c) {
       ${art}
     </svg>`;
   }
+
+export function gearSVG(category, tier) {
+    const colors = ['#cbd5e1', '#60a5fa', '#f472b6', '#a78bfa', '#34d399', '#f97316', '#facc15', '#22d3ee', '#fb7185', '#fde047'];
+    const accents = ['#64748b', '#dbeafe', '#fce7f3', '#ede9fe', '#d1fae5', '#ffedd5', '#fef3c7', '#cffafe', '#ffe4e6', '#fff7ae'];
+    const index = Number.isInteger(tier) ? Math.max(0, Math.min(9, tier)) : 0;
+    const primary = colors[index];
+    const accent = accents[index];
+    const weaponForms = [
+      `<circle cx="50" cy="24" r="13" fill="${primary}" stroke="${accent}" stroke-width="3"/><path d="M50 10 V37 M42 24 H58" stroke="${accent}" stroke-width="2"/>`,
+      `<path d="M50 8 L61 24 L50 40 L39 24 Z" fill="${primary}" stroke="${accent}" stroke-width="3"/><path d="M50 40 V78" stroke="${accent}" stroke-width="7" stroke-linecap="round"/>`,
+      `<path d="M35 14 L68 44 L57 53 L28 25 Z" fill="${primary}" stroke="${accent}" stroke-width="3"/><path d="M48 47 L66 64 M39 49 L55 33" stroke="${accent}" stroke-width="5" stroke-linecap="round"/>`,
+      `<path d="M50 8 L65 48 L57 57 H43 L35 48 Z" fill="${primary}" stroke="${accent}" stroke-width="3"/><path d="M50 18 V47" stroke="#fff" stroke-width="2"/>`,
+      `<path d="M50 6 L64 32 L55 42 H45 L36 32 Z" fill="${primary}" stroke="${accent}" stroke-width="3"/><path d="M50 42 V81 M38 60 H62" stroke="${accent}" stroke-width="5" stroke-linecap="round"/>`,
+      `<path d="M43 14 Q21 23 35 43 Q42 49 49 39 Q44 29 43 14 M57 14 Q79 23 65 43 Q58 49 51 39 Q56 29 57 14" fill="${primary}" stroke="${accent}" stroke-width="3"/><path d="M50 40 V80 M38 58 H62" stroke="${accent}" stroke-width="5" stroke-linecap="round"/>`,
+      `<path d="M50 5 L66 42 L61 62 H39 L34 42 Z" fill="${primary}" stroke="${accent}" stroke-width="3"/><path d="M50 17 V58 M34 48 H66 M50 62 V84" stroke="${accent}" stroke-width="5" stroke-linecap="round"/>`,
+      `<circle cx="50" cy="24" r="16" fill="${primary}" stroke="${accent}" stroke-width="3"/><circle cx="50" cy="24" r="23" fill="none" stroke="${accent}" stroke-width="2"/><path d="M50 47 V82 M38 61 H62" stroke="${accent}" stroke-width="5" stroke-linecap="round"/>`,
+      `<path d="M50 5 L65 45 L57 55 H43 L35 45 Z" fill="${primary}" stroke="${accent}" stroke-width="3"/><path d="M50 14 V45 M32 26 L20 16 L27 39 M68 26 L80 16 L73 39" fill="${accent}" stroke="${accent}" stroke-width="2"/><path d="M50 55 V84 M36 67 H64" stroke="${accent}" stroke-width="5" stroke-linecap="round"/>`,
+      `<path d="M50 3 L68 39 L59 53 H41 L32 39 Z" fill="${primary}" stroke="${accent}" stroke-width="3"/><path d="M50 14 V48 M27 21 L35 42 M73 21 L65 42 M50 53 V86 M34 66 H66" stroke="${accent}" stroke-width="5" stroke-linecap="round"/>`
+    ];
+    const petBodies = [
+      `<circle cx="50" cy="52" r="24"/>`,
+      `<path d="M50 25 L76 51 L50 77 L24 51 Z"/>`,
+      `<path d="M50 25 L74 43 L65 72 L35 72 L26 43 Z"/>`,
+      `<path d="M50 25 L72 37 L72 62 L50 77 L28 62 L28 37 Z"/>`,
+      `<path d="M50 25 L77 73 H23 Z"/>`,
+      `<path d="M50 24 L75 42 L65 74 H35 L25 42 Z"/>`,
+      `<path d="M50 24 L73 35 L77 57 L60 76 H40 L23 57 L27 35 Z"/>`,
+      `<path d="M50 22 L77 42 L69 70 L50 80 L31 70 L23 42 Z"/>`,
+      `<path d="M50 20 L78 50 L50 80 L22 50 Z"/>`,
+      `<path d="M50 21 Q75 25 75 51 Q75 76 50 79 Q25 76 25 51 Q25 26 50 21 Z"/>`
+    ];
+    const detail = category === 'weapon'
+      ? `${weaponForms[index]}<path d="M39 52 H61 M50 53 V78" stroke="#f8fafc" stroke-width="5" stroke-linecap="round"/><path d="M42 80 H58 L54 89 H46 Z" fill="${accent}"/>`
+      : category === 'cape'
+        ? `<path d="M37 24 Q50 ${29 + index % 4} 63 24 L${75 + index % 3} ${74 + index % 5} Q63 87 50 77 Q37 87 ${25 - index % 3} ${74 + index % 5} Z" fill="${primary}" stroke="${accent}" stroke-width="3"/><path d="M37 27 Q50 38 63 27 M31 65 Q50 73 69 65 M50 36 V75" fill="none" stroke="${accent}" stroke-width="2" opacity=".85"/><path d="M40 23 Q50 31 60 23 L57 17 H43 Z" fill="#f8fafc" stroke="${accent}" stroke-width="2"/><path d="M50 42 L54 49 L62 50 L56 55 L58 63 L50 59 L42 63 L44 55 L38 50 L46 49 Z" fill="${accent}"/>${index >= 6 ? `<path d="M30 42 L18 28 L22 54 M70 42 L82 28 L78 54" fill="none" stroke="${accent}" stroke-width="4"/>` : ''}`
+        : `<path d="M50 24 L57 30 L65 27 L68 36 L76 42 L72 51 L76 60 L67 66 L63 75 L53 72 L45 77 L38 70 L29 68 L30 58 L24 51 L30 43 L29 34 L40 32 Z" fill="${primary}" stroke="${accent}" stroke-width="3"/><g fill="${primary}" stroke="${accent}" stroke-width="2.5">${petBodies[index]}</g><path d="M40 51 Q43 47 46 51 M55 51 Q58 47 61 51" fill="none" stroke="#172554" stroke-width="3" stroke-linecap="round"/><circle cx="43" cy="50" r="1" fill="#fff"/><circle cx="58" cy="50" r="1" fill="#fff"/><path d="M47 61 Q51 64 55 61" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/><path d="M31 55 L20 61 L33 66 M70 53 L82 59 L68 64" fill="${accent}" stroke="${accent}" stroke-width="2"/>`;
+    return `<svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">${detail}</svg>`;
+}
 
 export function bossSVG(id, c, size = 110) {
     const forms = [

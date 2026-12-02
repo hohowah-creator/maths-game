@@ -1,9 +1,22 @@
-import { BADGES, GEAR, MODS, SUB_NAMES } from "../config/constants.js";
+import { BADGES, BOSSES, GEAR, MODS, SUB_NAMES } from "../config/constants.js";
 import { bi, tx } from "../config/i18n.js";
 import { inferSubType } from "../math/generators.js";
 
 export const STORE_KEY = "star_wish_p4_v6";
+const DAILY_CORRECT_TARGET = 5;
+const DAILY_REWARD = 80;
 const clampTier = (cat, t) => Math.max(0, Math.min(GEAR[cat].length - 1, Number.isInteger(+t) ? +t : 0));
+const localDateKey = (date = new Date()) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+const subtypePrefix = moduleId => ({
+  m5: 'dir_', m12: 'peri_', m13: 'area_', m14: 'bar_'
+}[moduleId] || `${moduleId}_`);
+const knownSubtypeCount = moduleId => Object.keys(SUB_NAMES)
+  .filter(subType => subType.startsWith(subtypePrefix(moduleId))).length;
 const emptyScaffoldStats = () => ({
   independentCorrect: 0,
   assistedCorrect: 0,
@@ -14,6 +27,7 @@ const emptyScaffoldStats = () => ({
 export function freshState() {
   const st = {}; MODS.forEach(m => { st[m.id] = { c: 0, t: 0 }; });
   const scaffoldStats = {}; MODS.forEach(m => { scaffoldStats[m.id] = emptyScaffoldStats(); });
+  const recentAttempts = {}; MODS.forEach(m => { recentAttempts[m.id] = []; });
   return {
     lang: 'zh', mute: false, stars: 0, updatedAt: 0,
     own: { weapon: [0], cape: [0], pet: [0] },
@@ -21,7 +35,8 @@ export function freshState() {
     st, streak: 0, bestStreak: 0, totC: 0, totA: 0,
     perfectRounds: 0, revCleared: 0,
     bosses: [], claimedQ: [], dailyCnt: 0,
-    mistakes: [], subErr: {}, subStats: {}, scaffoldStats, badges: [],
+    dailyDate: localDateKey(), dailyCorrect: 0, dailyClaimed: false,
+    mistakes: [], subErr: {}, subStats: {}, scaffoldStats, recentAttempts, badges: [],
     stu: { name: '', cls: '4A', no: '' }
   };
 }
@@ -29,6 +44,8 @@ export function sanitizeState(p) {
   const base = freshState();
   if (!p || typeof p !== 'object') return base;
   const isPlainObj = v => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+  const today = localDateKey();
+  const sameDailyDate = p.dailyDate === today;
   const s = {
     ...base, ...p,
     updatedAt: Math.max(0, +p.updatedAt || 0),
@@ -40,6 +57,9 @@ export function sanitizeState(p) {
     perfectRounds: Math.max(0, +p.perfectRounds || 0),
     revCleared: Math.max(0, +p.revCleared || 0),
     dailyCnt: Math.max(0, +p.dailyCnt || 0),
+    dailyDate: today,
+    dailyCorrect: sameDailyDate ? Math.min(DAILY_CORRECT_TARGET, Math.max(0, +p.dailyCorrect || 0)) : 0,
+    dailyClaimed: sameDailyDate && p.dailyClaimed === true,
     own: { ...base.own, ...(isPlainObj(p.own) ? p.own : {}) },
     eq: { ...base.eq, ...(isPlainObj(p.eq) ? p.eq : {}) },
     stu: { ...base.stu, ...(isPlainObj(p.stu) ? p.stu : {}) },
@@ -53,6 +73,16 @@ export function sanitizeState(p) {
           { c: Math.max(0, +stats?.c || 0), t: Math.max(0, +stats?.t || 0) }
         ]))
       : {},
+    recentAttempts: Object.fromEntries(MODS.map(module => {
+      const attempts = Array.isArray(p.recentAttempts?.[module.id]) ? p.recentAttempts[module.id] : [];
+      return [module.id, attempts
+        .filter(attempt => isPlainObj(attempt) && typeof attempt.correct === 'boolean')
+        .slice(-10)
+        .map(attempt => ({
+          correct: attempt.correct,
+          subType: typeof attempt.subType === 'string' ? attempt.subType.slice(0, 80) : ''
+        }))];
+    })),
     scaffoldStats: Object.fromEntries(MODS.map(module => {
       const saved = p.scaffoldStats?.[module.id];
       if (!isPlainObj(saved)) {
@@ -145,6 +175,81 @@ export function replaceState(nextState) {
   return state;
 }
 
+export function getDailyQuestStatus(date = new Date()) {
+  const today = localDateKey(date);
+  if (state.dailyDate !== today) {
+    state.dailyDate = today;
+    state.dailyCorrect = 0;
+    state.dailyClaimed = false;
+  }
+  return {
+    correct: state.dailyCorrect,
+    claimed: state.dailyClaimed,
+    claimable: state.dailyCorrect >= DAILY_CORRECT_TARGET && !state.dailyClaimed
+  };
+}
+
+export function claimDailyReward() {
+  if (!getDailyQuestStatus().claimable) return false;
+  state.dailyClaimed = true;
+  state.dailyCnt++;
+  state.stars += DAILY_REWARD;
+  return true;
+}
+
+export function getRecentModuleProgress(moduleId) {
+  const attempts = state.recentAttempts?.[moduleId] || [];
+  return {
+    attempts: attempts.length,
+    correct: attempts.filter(attempt => attempt.correct).length,
+    subTypes: new Set(attempts.map(attempt => attempt.subType).filter(Boolean)).size
+  };
+}
+
+export function getBossReadiness(boss, power = getStats().power) {
+  const cleared = state.bosses.includes(boss.id);
+  const previousCleared = boss.id === 1 || state.bosses.includes(boss.id - 1);
+  const moduleProgress = boss.mods.map(moduleId => {
+    const totalCorrect = state.st[moduleId]?.c || 0;
+    const recent = getRecentModuleProgress(moduleId);
+    const mastery = boss.mastery;
+    const requiredSubTypes = mastery
+      ? Math.min(mastery.subTypes, knownSubtypeCount(moduleId))
+      : 0;
+    const recentMasteryMet = !mastery || (
+      recent.attempts >= mastery.attempts &&
+      recent.correct >= mastery.correct &&
+      recent.subTypes >= requiredSubTypes
+    );
+    return {
+      moduleId,
+      totalCorrect,
+      recent,
+      requiredSubTypes,
+      passed: totalCorrect >= boss.reqC && recentMasteryMet
+    };
+  });
+  const passedCount = moduleProgress.filter(progress => progress.passed).length;
+  const prerequisitesMet = passedCount === boss.mods.length;
+  const powerMet = power >= boss.rec;
+  return {
+    cleared,
+    previousCleared,
+    moduleProgress,
+    passedCount,
+    prerequisitesMet,
+    powerMet,
+    canChallenge: cleared || (previousCleared && prerequisitesMet && powerMet)
+  };
+}
+
+export function recordBossVictory(boss) {
+  if (state.bosses.includes(boss.id)) return false;
+  state.bosses.push(boss.id);
+  state.stars += boss.rw;
+  return true;
+}
+
 
 export function getStats() {
   const base = { atk: 20, hp: 100, def: 8 };
@@ -159,6 +264,11 @@ export function getStats() {
 export function recordSubAttempt(q, correct, scaffoldLevel = 0) {
   if (!q || !q.modId) return;
   const sub = q.subType || inferSubType(q);
+  const daily = getDailyQuestStatus();
+  if (correct) state.dailyCorrect = Math.min(DAILY_CORRECT_TARGET, daily.correct + 1);
+  const recentAttempts = state.recentAttempts[q.modId] || (state.recentAttempts[q.modId] = []);
+  recentAttempts.push({ correct: Boolean(correct), subType: sub || '' });
+  if (recentAttempts.length > 10) recentAttempts.shift();
   if (!sub) return;
   const stats = state.subStats[sub] || (state.subStats[sub] = { c: 0, t: 0 });
   stats.t++;
