@@ -101,3 +101,386 @@ export function bossSVG(id, c, size = 110) {
     ][id - 1] || '';
     return `<svg width="${size}" height="${size}" viewBox="0 0 120 112" class="mx-auto block"><circle cx="60" cy="58" r="48" fill="${c}" opacity="0.13"/>${forms}</svg>`;
   }
+
+const escapeSvgText = value => String(value ?? '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export function renderBarChart(spec, mode = 'base', lang = 'zh', scaffoldVisual = null) {
+  if (!spec || spec.type !== 'barChart') return '';
+  const isEn = lang === 'en';
+  const scaffold = mode === 'scaffold';
+  const scaleStep = Number.isInteger(Number(spec.scaleStep)) && Number(spec.scaleStep) > 0
+    ? Number(spec.scaleStep)
+    : 1;
+  const categories = Array.isArray(spec.categories) ? spec.categories.slice(0, 5) : [];
+  const values = Array.isArray(spec.values) ? spec.values.slice(0, categories.length).map(Number) : [];
+  if (categories.length < 4 || values.length !== categories.length
+    || values.some(value => !Number.isInteger(value) || value <= 0)) return '';
+  const requestedMax = Number(spec.axisMax);
+  const axisMax = Number.isInteger(requestedMax) && requestedMax > Math.max(...values)
+    ? requestedMax
+    : Math.ceil(Math.max(...values) / scaleStep) * scaleStep + scaleStep;
+  const orientation = spec.orientation === 'horizontal' ? 'horizontal' : 'vertical';
+  const targetIndices = [...new Set(
+    (scaffoldVisual?.targetIndices || spec.targetIndices || [])
+      .map(Number)
+      .filter(index => Number.isInteger(index) && index >= 0 && index < categories.length)
+  )];
+  const title = spec.title?.[lang] ?? spec.title?.zh ?? (isEn ? 'Bar chart' : '棒形圖');
+  const unit = spec.unit?.[lang] ?? spec.unit?.zh ?? spec.unit ?? '';
+  const text = (value, x, y, { anchor = 'middle', size = 11, fill = '#e2e8f0', weight = 600 } = {}) =>
+    `<text x="${x}" y="${y}" fill="${fill}" font-size="${size}" font-weight="${weight}" text-anchor="${anchor}" dominant-baseline="middle" stroke="#0b132b" stroke-width="3.5" stroke-linejoin="round" style="paint-order: stroke fill;">${escapeSvgText(value)}</text>`;
+  const plot = orientation === 'vertical'
+    ? { x: 88, y: 62, width: 424, height: 208 }
+    : { x: 168, y: 58, width: 344, height: 220 };
+  const divisions = 10;
+  const interval = axisMax / divisions;
+  const grids = [];
+  const bars = [];
+  const labels = [];
+  const guides = [];
+  const colors = ['#38bdf8', '#fbbf24', '#34d399', '#f472b6', '#a78bfa'];
+
+  if (orientation === 'vertical') {
+    for (let index = 0; index <= divisions; index++) {
+      const y = plot.y + plot.height - plot.height * index / divisions;
+      const tickValue = Math.round(interval * index);
+      grids.push(`<line x1="${plot.x}" y1="${y}" x2="${plot.x + plot.width}" y2="${y}" stroke="${index === 0 ? '#cbd5e1' : '#475569'}" stroke-width="${index === 0 ? '2' : '1'}"/>`);
+      labels.push(text(String(tickValue), plot.x - 12, y, { anchor: 'end', size: 10 }));
+    }
+    const slot = plot.width / categories.length;
+    const barWidth = Math.min(48, slot * 0.58);
+    categories.forEach((category, index) => {
+      const value = values[index];
+      const x = plot.x + slot * (index + 0.5);
+      const height = plot.height * value / axisMax;
+      const y = plot.y + plot.height - height;
+      const active = scaffold && targetIndices.includes(index);
+      bars.push(`<rect x="${x - barWidth / 2}" y="${y}" width="${barWidth}" height="${height}" rx="3" fill="${colors[index % colors.length]}" fill-opacity="0.88" stroke="${active ? '#fb7185' : '#e2e8f0'}" stroke-width="${active ? '3' : '1'}"/>`);
+      if (active) {
+        guides.push(`<line x1="${plot.x}" y1="${y}" x2="${x}" y2="${y}" stroke="#fb7185" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="${plot.x}" cy="${y}" r="4" fill="#fb7185" stroke="#fff" stroke-width="1"/>`);
+      }
+      const name = category?.[lang] ?? category?.zh ?? category;
+      labels.push(text(name, x, plot.y + plot.height + 18, { size: 10, fill: '#f8fafc' }));
+    });
+  } else {
+    for (let index = 0; index <= divisions; index++) {
+      const x = plot.x + plot.width * index / divisions;
+      const tickValue = Math.round(interval * index);
+      grids.push(`<line x1="${x}" y1="${plot.y}" x2="${x}" y2="${plot.y + plot.height}" stroke="${index === 0 ? '#cbd5e1' : '#475569'}" stroke-width="${index === 0 ? '2' : '1'}"/>`);
+      labels.push(text(String(tickValue), x, plot.y + plot.height + 17, { size: 10 }));
+    }
+    const slot = plot.height / categories.length;
+    const barHeight = Math.min(28, slot * 0.62);
+    categories.forEach((category, index) => {
+      const value = values[index];
+      const y = plot.y + slot * (index + 0.5);
+      const width = plot.width * value / axisMax;
+      const active = scaffold && targetIndices.includes(index);
+      bars.push(`<rect x="${plot.x}" y="${y - barHeight / 2}" width="${width}" height="${barHeight}" rx="3" fill="${colors[index % colors.length]}" fill-opacity="0.88" stroke="${active ? '#fb7185' : '#e2e8f0'}" stroke-width="${active ? '3' : '1'}"/>`);
+      if (active) {
+        guides.push(`<line x1="${plot.x + width}" y1="${y}" x2="${plot.x + width}" y2="${plot.y + plot.height}" stroke="#fb7185" stroke-width="2.5" stroke-dasharray="7 5"/><circle cx="${plot.x + width}" cy="${plot.y + plot.height}" r="4" fill="#fb7185" stroke="#fff" stroke-width="1"/>`);
+      }
+      const name = category?.[lang] ?? category?.zh ?? category;
+      labels.push(text(name, plot.x - 10, y, { anchor: 'end', size: 10, fill: '#f8fafc' }));
+    });
+  }
+
+  const axisLabels = orientation === 'vertical'
+    ? text(unit, plot.x + 3, plot.y - 10, { anchor: 'start', size: 10, fill: '#cbd5e1' })
+    : text(unit, plot.x, plot.y + plot.height + 42, { anchor: 'start', size: 10, fill: '#cbd5e1' });
+  const scaffoldNote = scaffold
+    ? text(`${isEn ? '1 interval =' : '每 1 格 ='} ${scaleStep} ${unit}`, 280, 43, { size: 12, fill: '#fda4af', weight: 800 })
+    : '';
+  const allText = `${text(title, 280, 17, { size: 15, fill: '#fef3c7', weight: 800 })}${scaffoldNote}${labels.join('')}${axisLabels}`;
+  return `<svg viewBox="0 0 560 340" class="w-full max-w-[560px] min-h-[260px] h-auto mx-auto" role="img" aria-label="${escapeSvgText(title)}">${grids.join('')}${bars.join('')}${guides.join('')}${allText}</svg>`;
+}
+
+export function renderGeometryDiagram(diagram, lang = 'zh', mode = 'base', scaffoldVisual = null) {
+  if (!diagram || typeof diagram !== 'object') return '';
+  if (diagram.type === 'barChart') return renderBarChart(diagram, mode, lang, scaffoldVisual);
+  const isEn = lang === 'en';
+  const scaffold = mode === 'scaffold';
+  const title = isEn ? 'Geometry diagram' : '幾何圖解';
+  const unit = escapeSvgText(diagram.unit || '');
+  const isMeasure = diagram.type.startsWith('perimeter-') || diagram.type.startsWith('area-');
+  const svg = (content, measure = isMeasure) => measure
+    ? `<svg viewBox="0 0 560 360" class="w-full max-w-[560px] min-h-[260px] h-auto mx-auto" role="img" aria-label="${title}">${content}</svg>`
+    : `<svg viewBox="-80 -80 440 360" class="w-full max-w-sm h-auto mx-auto" role="img" aria-label="${title}">${content}</svg>`;
+  const label = (text, x, y, { anchor = 'middle', baseline = 'middle', fill = '#f8fafc', size = 11, weight = 700 } = {}) =>
+    `<text x="${x}" y="${y}" fill="${fill}" font-size="${size}" font-weight="${weight}" text-anchor="${anchor}" dominant-baseline="${baseline}" stroke="#0b132b" stroke-width="4" stroke-linejoin="round" style="paint-order: stroke fill;">${escapeSvgText(text)}</text>`;
+  const compassText = (text, x, y, options = {}) => label(text, x, y, { size: 12, ...options });
+  const resolveLabelOverlaps = labels => {
+    const placed = [];
+    return labels.map(item => {
+      const width = Math.max(26, item.text.length * item.size * 0.62) + 6;
+      const height = item.size + 10;
+      const boxAt = position => ({
+        left: position.x - (item.anchor === 'start' ? 0 : item.anchor === 'end' ? width : width / 2),
+        right: position.x + (item.anchor === 'start' ? width : item.anchor === 'end' ? 0 : width / 2),
+        top: item.baseline === 'hanging' ? position.y : position.y - height / 2,
+        bottom: item.baseline === 'hanging' ? position.y + height : position.y + height / 2
+      });
+      let position = { x: item.x, y: item.y };
+      let box = boxAt(position), attempts = 0;
+      while (placed.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) && attempts < 12) {
+        attempts++;
+        position = { x: item.x + item.nx * attempts * 14, y: item.y + item.ny * attempts * 14 };
+        box = boxAt(position);
+      }
+      const minX = item.anchor === 'start' ? 8 : item.anchor === 'end' ? 8 + width : 8 + width / 2;
+      const maxX = item.anchor === 'start' ? 552 - width : item.anchor === 'end' ? 552 : 552 - width / 2;
+      position.x = Math.min(maxX, Math.max(minX, position.x));
+      position.y = Math.min(350, Math.max(10, position.y));
+      box = boxAt(position);
+      placed.push(box);
+      return {
+        ...item,
+        position,
+        leader: attempts ? `<line x1="${item.edgeX}" y1="${item.edgeY}" x2="${position.x}" y2="${position.y}" stroke="#94a3b8" stroke-width="1" opacity="0.7"/>` : ''
+      };
+    });
+  };
+  const renderMeasureLabels = labels => {
+    const resolved = resolveLabelOverlaps(labels);
+    return {
+      leaders: resolved.map(item => item.leader).join(''),
+      texts: resolved.map(item => label(item.text, item.position.x, item.position.y, {
+        anchor: item.anchor,
+        baseline: item.baseline || 'middle',
+        fill: item.fill || '#f8fafc',
+        size: item.size,
+        weight: 800
+      })).join('')
+    };
+  };
+  const fitOrthogonalVertices = vertices => {
+    const xs = [...new Set(vertices.map(point => Number(point[0])))].sort((a, b) => a - b);
+    const ys = [...new Set(vertices.map(point => Number(point[1])))].sort((a, b) => a - b);
+    const fitAxis = (values, start, available) => {
+      const gaps = values.slice(1).map((value, index) => Math.max(60, value - values[index]));
+      const scale = available / gaps.reduce((sum, gap) => sum + gap, 0);
+      const mapped = [start];
+      gaps.forEach(gap => mapped.push(mapped[mapped.length - 1] + gap * scale));
+      return new Map(values.map((value, index) => [value, mapped[index]]));
+    };
+    const mapX = fitAxis(xs, 90, 380), mapY = fitAxis(ys, 80, 200);
+    return vertices.map(([x, y]) => [mapX.get(Number(x)), mapY.get(Number(y))]);
+  };
+  const directionNames = isEn
+    ? { N: 'N', NE: 'NE', E: 'E', SE: 'SE', S: 'S', SW: 'SW', W: 'W', NW: 'NW' }
+    : { N: '北', NE: '東北', E: '東', SE: '東南', S: '南', SW: '西南', W: '西', NW: '西北' };
+
+  if (diagram.type === 'compass-grid') {
+    const points = Array.isArray(diagram.points) ? diagram.points : [];
+    const origin = diagram.origin, target = diagram.target;
+    const pointXY = point => ({ x: 54 + Number(point?.x || 0) * 84, y: 58 + Number(point?.y || 0) * 64 });
+    const cells = points.map(point => {
+      const { x, y } = pointXY(point);
+      const isOrigin = point.x === origin?.x && point.y === origin?.y;
+      const isTarget = point.x === target?.x && point.y === target?.y;
+      const fill = scaffold && isOrigin ? '#fbbf24' : scaffold && isTarget ? '#fb7185' : '#172554';
+      return `<rect x="${x - 30}" y="${y - 18}" width="60" height="36" rx="8" fill="${fill}" fill-opacity="${scaffold && (isOrigin || isTarget) ? '0.8' : '0.55'}" stroke="${isOrigin && scaffold ? '#fef08a' : isTarget && scaffold ? '#fecdd3' : '#64748b'}" stroke-width="1.5"/>`;
+    }).join('');
+    const names = points.map(point => {
+      const { x, y } = pointXY(point);
+      return label(point.name?.[lang] ?? point.name?.zh ?? '', x, y, { size: 10, weight: 500 });
+    }).join('');
+    let arrow = '';
+    if (scaffold && origin && target) {
+      const from = pointXY(origin), to = pointXY(target);
+      arrow = `<defs><marker id="geo-arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#fb7185"/></marker></defs><line x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" stroke="#fb7185" stroke-width="3" marker-end="url(#geo-arrow)"/>`;
+    }
+    return svg(`<path d="M54 38H222 M54 102H222 M54 166H222 M54 38V166 M138 38V166 M222 38V166" stroke="#64748b" stroke-width="1" stroke-dasharray="3 3" opacity="0.5"/>${arrow}${cells}${names}${compassText(isEn ? 'N ↑' : '北 ↑', 140, 18)}`);
+  }
+
+  if (diagram.type === 'compass-turn') {
+    const compass = Object.entries(directionNames).map(([code, directionLabel], index) => {
+      const angle = index * Math.PI / 4 - Math.PI / 2;
+      const x = 140 + Math.cos(angle) * 72, y = 105 + Math.sin(angle) * 72;
+      const active = scaffold && (diagram.rotate?.start === code || diagram.rotate?.end === code);
+      return compassText(directionLabel, x, y, { fill: active ? '#fbbf24' : '#cbd5e1', size: directionLabel.length > 2 ? 10 : 12, weight: active ? 800 : 500 });
+    }).join('');
+    const start = diagram.rotate?.start, end = diagram.rotate?.end;
+    const startIndex = Object.keys(directionNames).indexOf(start);
+    const endIndex = Object.keys(directionNames).indexOf(end);
+    let arrow = '';
+    if (scaffold && startIndex >= 0 && endIndex >= 0) {
+      const a = startIndex * Math.PI / 4 - Math.PI / 2, b = endIndex * Math.PI / 4 - Math.PI / 2;
+      arrow = `<path d="M${140 + Math.cos(a) * 32} ${105 + Math.sin(a) * 32} A32 32 0 0 ${diagram.rotate?.clockwise ? 1 : 0} ${140 + Math.cos(b) * 32} ${105 + Math.sin(b) * 32}" fill="none" stroke="#fb7185" stroke-width="3" marker-end="url(#geo-arrow)"/>`;
+    }
+    const turnLabel = scaffold && diagram.rotate ? label(`${diagram.rotate.degrees}°`, 140, 105, { fill: '#fef3c7' }) : '';
+    return svg(`<defs><marker id="geo-arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="#fb7185"/></marker></defs><circle cx="140" cy="105" r="52" fill="#172554" fill-opacity="0.6" stroke="#64748b" stroke-width="1.5"/>${arrow}${compass}${turnLabel}`);
+  }
+
+  if (diagram.type === 'perimeter-polygon') {
+    const vertices = Array.isArray(diagram.vertices) ? diagram.vertices : [];
+    if (vertices.length < 3) return '';
+    const fittedVertices = fitOrthogonalVertices(vertices);
+    const points = fittedVertices.map(point => `${point[0]},${point[1]}`).join(' ');
+    const signedArea = fittedVertices.reduce((area, point, index) => {
+      const next = fittedVertices[(index + 1) % fittedVertices.length];
+      return area + Number(point[0]) * Number(next[1]) - Number(next[0]) * Number(point[1]);
+    }, 0);
+    const labels = fittedVertices.map((point, index) => {
+      const next = fittedVertices[(index + 1) % fittedVertices.length];
+      const x1 = Number(point[0]), y1 = Number(point[1]);
+      const x2 = Number(next[0]), y2 = Number(next[1]);
+      const dx = x2 - x1, dy = y2 - y1;
+      const length = Math.hypot(dx, dy) || 1;
+      const orientation = signedArea >= 0 ? 1 : -1;
+      const nx = orientation * dy / length, ny = orientation * -dx / length;
+      const x = (x1 + x2) / 2 + nx * 16;
+      const y = (y1 + y2) / 2 + ny * 16;
+      const anchor = nx > 0.5 ? 'start' : nx < -0.5 ? 'end' : 'middle';
+      const baseline = ny > 0.5 ? 'hanging' : 'middle';
+      const text = `${diagram.sideLabels?.[index] ?? ''}${unit ? ` ${unit}` : ''}`;
+      return {
+        text, x, y, nx, ny,
+        edgeX: (x1 + x2) / 2,
+        edgeY: (y1 + y2) / 2,
+        anchor, baseline, size: 17,
+        fill: scaffold ? '#fecaca' : '#f8fafc'
+      };
+    });
+    const resolvedLabels = renderMeasureLabels(labels);
+    const unknownEdge = scaffold && scaffoldVisual?.highlightUnknown && fittedVertices.length > 5
+      ? `<line x1="${fittedVertices[5][0]}" y1="${fittedVertices[5][1]}" x2="${fittedVertices[0][0]}" y2="${fittedVertices[0][1]}" stroke="#fbbf24" stroke-width="5"/>`
+      : '';
+    return svg(`<polygon points="${points}" fill="${scaffold ? '#1e3a5f' : 'none'}" fill-opacity="${scaffold ? '0.5' : '1'}" stroke="${scaffold ? '#ef4444' : '#93c5fd'}" stroke-width="${scaffold ? '5' : '2.5'}" stroke-linejoin="round"/>${unknownEdge}${resolvedLabels.leaders}${resolvedLabels.texts}`);
+  }
+
+  if (diagram.type === 'perimeter-rectangle' || diagram.type === 'area-rectangle') {
+    const width = Number(diagram.width), height = Number(diagram.height);
+    const x = 90, y = 80, w = 380, h = 200;
+    const rect = `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${scaffold ? '#2563eb' : 'none'}" fill-opacity="${scaffold ? '0.28' : '1'}" stroke="${scaffold ? '#ef4444' : '#93c5fd'}" stroke-width="${scaffold ? '5' : '2.5'}"/>`;
+    const labels = renderMeasureLabels([
+      { text: `${width} ${unit}`, x: x + w / 2, y: y - 18, nx: 0, ny: -1, edgeX: x + w / 2, edgeY: y, anchor: 'middle', size: 17 },
+      { text: `${height} ${unit}`, x: x + w + 16, y: y + h / 2, nx: 1, ny: 0, edgeX: x + w, edgeY: y + h / 2, anchor: 'start', size: 17 }
+    ]);
+    const areaLabel = diagram.type === 'area-rectangle'
+      ? label(isEn ? 'Area' : '面積', x + w / 2, y + h / 2, { fill: '#bfdbfe', size: 18, weight: 800 })
+      : '';
+    return svg(`${rect}${labels.leaders}${labels.texts}${areaLabel}`);
+  }
+
+  if (diagram.type === 'area-split-l') {
+    const width = Number(diagram.width), height = Number(diagram.height);
+    const cutWidth = Number(diagram.cutWidth), cutHeight = Number(diagram.cutHeight);
+    const x = 90, y = 80, w = 380, h = 200;
+    const minRegion = 60;
+    const splitLine = diagram.splitLine || {
+      x1: 0,
+      y1: cutHeight / height,
+      x2: (width - cutWidth) / width,
+      y2: cutHeight / height
+    };
+    const horizontalRatio = Math.min(1 - minRegion / w, Math.max(minRegion / w, splitLine.x1));
+    const verticalRatio = Math.min(1 - minRegion / h, Math.max(minRegion / h, splitLine.y1));
+    const splitX = x + w * horizontalRatio;
+    const splitY = y + h * verticalRatio;
+    const shape = `M${x},${y} H${x + w} V${splitY} H${splitX} V${y + h} H${x} Z`;
+    const regions = scaffold
+      ? `<rect x="${x}" y="${y}" width="${w}" height="${splitY - y}" fill="#fbbf24" fill-opacity="0.32"/><rect x="${x}" y="${splitY}" width="${splitX - x}" height="${y + h - splitY}" fill="#38bdf8" fill-opacity="0.28"/>`
+      : '';
+    const splitPath = `M${x} ${splitY} L${splitX} ${splitY}`;
+    const splitDivider = `<path d="${splitPath}" fill="none" stroke="${scaffold ? '#ef4444' : '#e2e8f0'}" stroke-width="${scaffold ? '3' : '2'}"/>`;
+    const areaLabels = scaffold
+      ? `${label(isEn ? 'Shape A' : '圖形 A', x + w / 2, (y + splitY) / 2, { fill: '#fef3c7', size: 16, weight: 800 })}${label(isEn ? 'Shape B' : '圖形 B', (x + splitX) / 2, (splitY + y + h) / 2, { fill: '#e0f2fe', size: 16, weight: 800 })}`
+      : `${label('A', x + w / 2, (y + splitY) / 2, { fill: '#f8fafc', size: 18, weight: 800 })}${label('B', (x + splitX) / 2, (splitY + y + h) / 2, { fill: '#f8fafc', size: 18, weight: 800 })}`;
+    const outerShape = `<path d="${shape}" fill="${scaffold ? '#2563eb' : 'none'}" fill-opacity="${scaffold ? '0.12' : '1'}" stroke="#93c5fd" stroke-width="2.5" stroke-linejoin="round"/>`;
+    const perimeterLabels = renderMeasureLabels([
+      { text: `${width} ${unit}`, x: x + w / 2, y: y - 18, nx: 0, ny: -1, edgeX: x + w / 2, edgeY: y, anchor: 'middle', size: 17 },
+      { text: `${height} ${unit}`, x: x - 16, y: y + h / 2, nx: -1, ny: 0, edgeX: x, edgeY: y + h / 2, anchor: 'end', size: 17 }
+    ]);
+    const scaffoldEquation = scaffold
+      ? label(
+        isEn
+          ? `Shape A (${width}×${cutHeight}) + Shape B (${width - cutWidth}×${height - cutHeight})`
+          : `圖形 A (${width}×${cutHeight}) + 圖形 B (${width - cutWidth}×${height - cutHeight})`,
+        x + w / 2,
+        312,
+        { fill: '#f8fafc', size: 13, weight: 700 }
+      )
+      : '';
+    return svg(`${regions}${outerShape}${splitDivider}${areaLabels}${perimeterLabels.leaders}${perimeterLabels.texts}${scaffoldEquation}`);
+  }
+
+  if (diagram.type === 'area-cutout') {
+    const width = Number(diagram.width), height = Number(diagram.height);
+    const holeWidth = Number(diagram.holeWidth), holeHeight = Number(diagram.holeHeight);
+    const x = 90, y = 80, w = 380, h = 200;
+    const cutout = diagram.cutout || {
+      x: (width - holeWidth) / (2 * width),
+      y: (height - holeHeight) / (2 * height),
+      width: holeWidth / width,
+      height: holeHeight / height
+    };
+    const minCutout = 72;
+    const cutoutWidthRatio = Math.min(1 - 2 * minCutout / w, Math.max(minCutout / w, cutout.width));
+    const cutoutHeightRatio = Math.min(1 - 2 * minCutout / h, Math.max(minCutout / h, cutout.height));
+    const hw = w * cutoutWidthRatio, hh = h * cutoutHeightRatio;
+    const hx = x + (w - hw) / 2, hy = y + (h - hh) / 2;
+    const shape = `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${scaffold ? '#38bdf8' : 'none'}" fill-opacity="${scaffold ? '0.25' : '1'}" stroke="${scaffold ? '#ef4444' : '#93c5fd'}" stroke-width="${scaffold ? '4' : '2.5'}"/><rect x="${hx}" y="${hy}" width="${hw}" height="${hh}" fill="${scaffold ? '#0f172a' : 'none'}" stroke="${scaffold ? '#fb7185' : '#e2e8f0'}" stroke-width="2" stroke-dasharray="6 4"/>`;
+    const labels = renderMeasureLabels([
+      { text: `${width} ${unit}`, x: x + w / 2, y: y - 18, nx: 0, ny: -1, edgeX: x + w / 2, edgeY: y, anchor: 'middle', size: 17 },
+      { text: `${height} ${unit}`, x: x - 16, y: y + h / 2, nx: -1, ny: 0, edgeX: x, edgeY: y + h / 2, anchor: 'end', size: 17 },
+      { text: `${holeWidth} ${unit}`, x: hx + hw / 2, y: hy - 16, nx: 0, ny: -1, edgeX: hx + hw / 2, edgeY: hy, anchor: 'middle', size: 16 },
+      { text: `${holeHeight} ${unit}`, x: hx - 14, y: hy + hh / 2, nx: -1, ny: 0, edgeX: hx, edgeY: hy + hh / 2, anchor: 'end', size: 16 }
+    ]);
+    const prompt = scaffold
+      ? label(isEn ? 'Subtract the cut-out area' : '減去挖空部分面積', x + w / 2, 312, { fill: '#fda4af', size: 13, weight: 700 })
+      : '';
+    return svg(`${shape}${labels.leaders}${labels.texts}${prompt}`);
+  }
+  return '';
+}
+
+export function renderScaffoldSVG(visual, lang = 'zh') {
+  if (!visual || typeof visual !== 'object') return '';
+  const isEn = lang === 'en';
+  if (visual.type === 'fraction-bar') {
+    const parts = Math.max(2, Math.min(100, Number(visual.parts) || 10));
+    const filled = Math.max(0, Math.min(parts, Number(visual.filled) || 0));
+    const columns = parts > 12 ? 10 : parts;
+    const rows = Math.ceil(parts / columns);
+    const cellWidth = 240 / columns, cellHeight = Math.min(28, 54 / rows);
+    const cells = Array.from({ length: parts }, (_, index) => {
+      const x = 10 + (index % columns) * cellWidth;
+      const y = 8 + Math.floor(index / columns) * cellHeight;
+      return `<rect x="${x}" y="${y}" width="${cellWidth}" height="${cellHeight}" fill="${index < filled ? '#fbbf24' : '#1e293b'}" stroke="#fde68a" stroke-width="0.7"/>`;
+    }).join('');
+    return `<svg viewBox="0 0 260 82" class="w-full max-w-sm h-20 mx-auto" role="img" aria-label="${isEn ? 'Fraction bar' : '分數條'}">${cells}<text x="130" y="76" fill="#e2e8f0" font-size="12" text-anchor="middle" dominant-baseline="middle" stroke="#0b132b" stroke-width="4" stroke-linejoin="round" style="paint-order: stroke fill;">${filled}/${parts}</text></svg>`;
+  }
+  if (visual.type === 'place-value-chart') {
+    const labels = isEn ? ['Ones', 'Tenths', 'Hundredths'] : ['個位', '十分位', '百分位'];
+    const cells = labels.map((label, index) => {
+      const x = 10 + index * 80;
+      const val = escapeSvgText(visual.values?.[index] ?? (index === 0 ? '0' : '□'));
+      return {
+        shape: `<rect x="${x}" y="16" width="76" height="48" rx="6" fill="#172554" stroke="#93c5fd" stroke-width="1.5"/>`,
+        text: `<text x="${x + 38}" y="35" fill="#bfdbfe" font-size="10" text-anchor="middle" dominant-baseline="middle" stroke="#0b132b" stroke-width="4" stroke-linejoin="round" style="paint-order: stroke fill;">${label}</text><text x="${x + 38}" y="55" fill="#f8fafc" font-size="16" font-weight="700" text-anchor="middle" dominant-baseline="middle" stroke="#0b132b" stroke-width="4" stroke-linejoin="round" style="paint-order: stroke fill;">${val}</text>`
+      };
+    });
+    const shapes = cells.map(cell => cell.shape).join('');
+    const texts = cells.map(cell => cell.text).join('');
+    return `<svg viewBox="0 0 260 76" class="w-full max-w-sm h-20 mx-auto" role="img" aria-label="${isEn ? 'Decimal place value chart' : '小數位值表'}">${shapes}${texts}</svg>`;
+  }
+  if (visual.type === 'bar-model') {
+    const labels = (visual.labels || []).slice(0, 3);
+    const bars = labels.map((label, index) => {
+      const y = 12 + index * 29;
+      const text = escapeSvgText(typeof label === 'string' ? label : label?.[lang] ?? label?.zh);
+      return {
+        shape: `<rect x="92" y="${y}" width="${index === 0 ? 150 : 112}" height="20" rx="5" fill="${index === 0 ? '#f59e0b' : '#38bdf8'}" opacity="0.8"/>`,
+        text: `<text x="8" y="${y + 15}" fill="#e2e8f0" font-size="11" dominant-baseline="middle" stroke="#0b132b" stroke-width="4" stroke-linejoin="round" style="paint-order: stroke fill;">${text}</text>`
+      };
+    });
+    const shapes = bars.map(bar => bar.shape).join('');
+    const texts = bars.map(bar => bar.text).join('');
+    return `<svg viewBox="0 0 260 ${Math.max(48, labels.length * 29 + 4)}" class="w-full max-w-sm mx-auto" role="img" aria-label="${isEn ? 'Bar model' : '棒形圖'}">${shapes}${texts}</svg>`;
+  }
+  const expression = escapeSvgText(visual.expression || '□');
+  const label = escapeSvgText(visual.label || (isEn ? 'Equation structure' : '算式結構'));
+  return `<svg viewBox="0 0 320 76" class="w-full max-w-md h-20 mx-auto" role="img" aria-label="${label}"><rect x="4" y="8" width="312" height="60" rx="12" fill="#172554" stroke="#fbbf24" stroke-width="1.5"/><text x="160" y="48" fill="#fef3c7" font-size="20" font-weight="700" text-anchor="middle" dominant-baseline="middle" stroke="#0b132b" stroke-width="4" stroke-linejoin="round" style="paint-order: stroke fill;">${expression}</text></svg>`;
+}

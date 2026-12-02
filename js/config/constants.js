@@ -6,10 +6,16 @@
     { id: 'm2', code: 'M2', c: '#34d399', island: { zh: '博泉翡翠瀑', en: 'Pok Chuen Emerald Falls' }, topic: { zh: '兩位數除法', en: 'Division' } },
     { id: 'm3', code: 'M3', c: '#38bdf8', island: { zh: '榮星水晶堡', en: 'Wing Sing Crystal Bastion' }, topic: { zh: '四邊形', en: 'Quadrilaterals' } },
     { id: 'm4', code: 'M4', c: '#f472b6', island: { zh: '創科七巧島', en: 'STEM Tangram Isle' }, topic: { zh: '分割與拼砌', en: 'Dissecting & Forming' } },
+    { id: 'm5', code: 'M5', c: '#facc15', island: { zh: '八方星羅島', en: 'Eight-Point Compass Isle' }, topic: { zh: '八個主要方向', en: 'Eight Compass Directions' } },
     { id: 'm6', code: 'M6', c: '#a3e635', island: { zh: '城門螢光林', en: 'Shing Mun Glow Woods' }, topic: { zh: '倍數和因數', en: 'Multiples & Factors' } },
     { id: 'm7', code: 'M7', c: '#c084fc', island: { zh: '雙子星願橋', en: 'Twin Star Wish Bridge' }, topic: { zh: '公因數與公倍數', en: 'Common Factors & Multiples' } },
+    { id: 'm8', code: 'M8', c: '#f97316', island: { zh: '算序熔岩島', en: 'Order of Operations Isle' }, topic: { zh: '四則混合計算', en: 'Mixed Operations' } },
     { id: 'm9', code: 'M9', c: '#2dd4bf', island: { zh: '領袖霓虹塔', en: 'Leader Neon Bar Tower' }, topic: { zh: '棒形圖', en: 'Bar Charts' } },
-    { id: 'm10', code: '4B M1', c: '#fb923c', island: { zh: '蔡榮星聖殿', en: 'Tsoi Wing Sing Temple' }, topic: { zh: '四則混合運算', en: 'Four Operations' } }
+    { id: 'm10', code: '4B M1', c: '#fb923c', island: { zh: '蔡榮星聖殿', en: 'Tsoi Wing Sing Temple' }, topic: { zh: '四則混合運算', en: 'Four Operations' } },
+    { id: 'm11', code: 'M11', c: '#60a5fa', island: { zh: '小數星光海灣', en: 'Decimal Starlight Bay' }, topic: { zh: '小數的認識', en: 'Introduction to Decimals' } },
+    { id: 'm12', code: 'M12', c: '#fb7185', island: { zh: '周界光環島', en: 'Perimeter Halo Isle' }, topic: { zh: '周界', en: 'Perimeter' } },
+    { id: 'm13', code: 'M13', c: '#a78bfa', island: { zh: '面積拼圖群島', en: 'Area Puzzle Isles' }, topic: { zh: '面積', en: 'Area' } },
+    { id: 'm14', code: 'M14', c: '#22d3ee', island: { zh: '數據星光港', en: 'Data Starlight Harbour' }, topic: { zh: '棒形圖', en: 'Bar Charts' }, subtitle: { zh: '讀取刻度、比較數據與推算總數', en: 'Read scales, compare data and infer totals' } }
   ];
 
   export const GEAR = {
@@ -71,8 +77,8 @@
     { id: 6, mods: ['m6', 'm7'], reqC: 7, hp: 1350, atk: 166, rec: 780, rw: 550, chgSec: 16, c: '#c084fc', n: { zh: '星橋數論織夢者', en: 'Starbridge Number Weaver' }, sub: { zh: 'M6 因倍數 ＋ M7 公因倍數（進階）', en: 'M6 & M7 (Advanced)' } },
     { id: 7, mods: ['m9', 'm10'], reqC: 6, hp: 1750, atk: 205, rec: 980, rw: 680, chgSec: 15, c: '#2dd4bf', n: { zh: '霓虹時算斯芬克斯', en: 'Neon Chrono Sphinx' }, sub: { zh: 'M9 棒形圖 ＋ 4B M1 四則（初階）', en: 'M9 & 4B M1 (Novice)' } },
     { id: 8, mods: ['m9', 'm10'], reqC: 8, hp: 2250, atk: 250, rec: 1200, rw: 840, chgSec: 15, c: '#fb923c', n: { zh: '聖殿律令大祭司', en: 'Temple Law Hierophant' }, sub: { zh: 'M9 棒形圖 ＋ 4B M1 四則（進階）', en: 'M9 & 4B M1 (Advanced)' } },
-    { id: 9, mods: ['m1', 'm2', 'm3', 'm4', 'm6', 'm7', 'm9', 'm10'], reqC: 6, hp: 2850, atk: 300, rec: 1420, rw: 1050, chgSec: 14, c: '#818cf8', n: { zh: '混沌星域審判官', en: 'Chaos Astral Inquisitor' }, sub: { zh: '全 8 大單元綜合試煉', en: 'All 8 Modules Trial' } },
-    { id: 10, mods: ['m1', 'm2', 'm3', 'm4', 'm6', 'm7', 'm9', 'm10'], reqC: 8, hp: 3650, atk: 355, rec: 1600, rw: 1500, chgSec: 14, c: '#f43f5e', n: { zh: '星蝕虛空巨龍王', en: 'Eclipse Void Dragon King' }, sub: { zh: '終極領袖考驗：全 8 大單元', en: 'Ultimate Trial: All 8 Modules' } }
+    { id: 9, mods: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14'], reqC: 6, hp: 2850, atk: 300, rec: 1420, rw: 1050, chgSec: 14, c: '#818cf8', n: { zh: '混沌星域審判官', en: 'Chaos Astral Inquisitor' }, sub: { zh: '全 14 大單元綜合試煉', en: 'All 14 Modules Trial' } },
+    { id: 10, mods: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9', 'm10', 'm11', 'm12', 'm13', 'm14'], reqC: 8, hp: 3650, atk: 355, rec: 1600, rw: 1500, chgSec: 14, c: '#f43f5e', n: { zh: '星蝕虛空巨龍王', en: 'Eclipse Void Dragon King' }, sub: { zh: '終極領袖考驗：全 14 大單元', en: 'Ultimate Trial: All 14 Modules' } }
   ];
 
 export const SUB_NAMES = {
@@ -123,7 +129,33 @@ export const SUB_NAMES = {
     m10_muldiv: { zh: '4B M1 乘除混合由左至右', en: '4B M1 Left-to-Right × & ÷' },
     m10_twoprod: { zh: '4B M1 兩組乘積加減', en: '4B M1 Two Products +/-' },
     m10_paren: { zh: '4B M1 括號優先運算', en: '4B M1 Brackets Priority' },
-    m10_change: { zh: '4B M1 兩步混合應用題', en: '4B M1 Two-Step Word Qs' }
+    m10_change: { zh: '4B M1 兩步混合應用題', en: '4B M1 Two-Step Word Qs' },
+    m8_mix_mul_add: { zh: 'M8 乘加與乘減混合', en: 'M8 Multiply then Add or Subtract' },
+    m8_mix_div_sub: { zh: 'M8 除加與除減混合', en: 'M8 Divide then Add or Subtract' },
+    m8_mix_bracket: { zh: 'M8 小括號混合計算', en: 'M8 Brackets in Mixed Operations' },
+    m8_mix_word: { zh: 'M8 兩步四則應用題', en: 'M8 Two-Step Operations Word Problems' },
+    m11_dec_place: { zh: 'M11 十分位與百分位位值', en: 'M11 Tenths and Hundredths Place Value' },
+    m11_dec_convert: { zh: 'M11 小數與分數互化', en: 'M11 Decimal and Fraction Conversion' },
+    m11_dec_compare: { zh: 'M11 小數大小比較與排序', en: 'M11 Comparing and Ordering Decimals' },
+    dir_basic: { zh: 'M5 八個方向辨認', en: 'M5 Identifying Eight Directions' },
+    dir_relative: { zh: 'M5 地圖相對位置', en: 'M5 Relative Positions on a Map' },
+    dir_turn: { zh: 'M5 方向與轉向', en: 'M5 Directions and Turns' },
+    peri_poly: { zh: 'M12 多邊形周界', en: 'M12 Polygon Perimeter' },
+    peri_rect_sq: { zh: 'M12 正方形與長方形周界', en: 'M12 Square and Rectangle Perimeter' },
+    peri_reverse: { zh: 'M12 逆向求邊長與 L 形周界', en: 'M12 Missing Sides and L-Shape Perimeter' },
+    area_rect_sq: { zh: 'M13 正方形與長方形面積', en: 'M13 Square and Rectangle Area' },
+    area_split: { zh: 'M13 分割法求複合圖形面積', en: 'M13 Area by Splitting Shapes' },
+    area_cutout: { zh: 'M13 挖空法求餘下面積', en: 'M13 Area after a Cut-Out' },
+    bar_read: { zh: 'M14 棒形圖讀數與刻度', en: 'M14 Bar Chart Reading and Scale' },
+    bar_compare: { zh: 'M14 棒形圖數據比較', en: 'M14 Comparing Bar Chart Data' },
+    bar_total: { zh: 'M14 棒形圖總數與推算', en: 'M14 Bar Chart Totals and Inference' },
+    mix_mul_add: { zh: '乘加與乘減混合', en: 'Multiply then Add or Subtract' },
+    mix_div_sub: { zh: '除加與除減混合', en: 'Divide then Add or Subtract' },
+    mix_bracket: { zh: '小括號混合計算', en: 'Brackets in Mixed Operations' },
+    mix_word: { zh: '兩步四則應用題', en: 'Two-Step Operations Word Problems' },
+    dec_place: { zh: '十分位與百分位位值', en: 'Tenths and Hundredths Place Value' },
+    dec_convert: { zh: '小數與分數互化', en: 'Decimal and Fraction Conversion' },
+    dec_compare: { zh: '小數大小比較與排序', en: 'Comparing and Ordering Decimals' }
   };
 
 export const BADGES = [
@@ -131,7 +163,7 @@ export const BADGES = [
     { id: 'b_combo10', ic: '🔥', n: { zh: '十連擊神算手', en: '10-Combo Ace' }, d: { zh: '達成 10 連擊', en: 'Reach 10-answer streak' }, fn: s => Math.max(s.streak || 0, s.bestStreak || 0) >= 10 },
     { id: 'b_perfect5', ic: '💎', n: { zh: '零錯題完美一輪', en: 'Flawless 5/5' }, d: { zh: '單輪 5 題全對', en: 'Score 5/5 in a round' }, fn: s => (s.perfectRounds || 0) >= 1 },
     { id: 'b_revenge', ic: '📦', n: { zh: '錯題清空大師', en: 'Mistake Conqueror' }, d: { zh: '復仇消除 5 題錯題', en: 'Clear 5 mistakes' }, fn: s => (s.revCleared || 0) >= 5 },
-    { id: 'b_all8', ic: '🗺️', n: { zh: '全八島三星制霸', en: '8-Isles Master' }, d: { zh: '8 單元全達三星', en: '3 stars on all 8 islands' }, fn: s => MODS.every(m => { const st = s.st[m.id]; return st && st.c >= 8 && (st.c / Math.max(1, st.t)) >= 0.8; }) },
+    { id: 'b_all8', ic: '🗺️', n: { zh: '全十四島三星制霸', en: '14-Isles Master' }, d: { zh: '14 單元全達三星', en: '3 stars on all 14 islands' }, fn: s => MODS.every(m => { const st = s.st[m.id]; return st && st.c >= 8 && (st.c / Math.max(1, st.t)) >= 0.8; }) },
     { id: 'b_gear15', ic: '🛡️', n: { zh: '神裝收藏家', en: 'Armory Collector' }, d: { zh: '解鎖 15 件裝備', en: 'Unlock 15 gear pieces' }, fn: s => ((s.own.weapon.length - 1) + (s.own.cape.length - 1) + (s.own.pet.length - 1)) >= 15 },
     { id: 'b_boss5', ic: '⚔️', n: { zh: '暗影破陣先鋒', en: 'Shadow Vanguard' }, d: { zh: '擊敗 5 位暗影魔王', en: 'Defeat 5 Shadow Bosses' }, fn: s => s.bosses.length >= 5 },
     { id: 'b_legend', ic: '👑', n: { zh: '蔡榮星傳奇宗師', en: 'TWSPS Grandmaster' }, d: { zh: '全破 10 王＋150 題', en: '10 Bosses + 150 correct' }, fn: s => s.bosses.length >= 10 && s.totC >= 150 }

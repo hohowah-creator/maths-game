@@ -1,9 +1,14 @@
 /* =========================================================================
  * 7. HK P4 8-MODULE QUESTION GENERATORS + SUBTYPE MATCHING + HINTS
  * ========================================================================= */
-const rnd = (a, b) => Math.floor(Math.random() * (b - a + 1)) + a;
-const pick = a => a[Math.floor(Math.random() * a.length)];
-const shuf = a => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = rnd(0, i); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+import { GEN_EXTRA, standardizeScaffold } from './gen-number-extra.js';
+import { GEN_SPACE } from './gen-space-measure.js';
+import { GEN_DATA } from './gen-data.js';
+import { pick, randInt, shuffle } from './random-tools.js';
+
+export { pick, randInt, shuffle };
+export const rnd = randInt;
+export const shuf = shuffle;
 const gcd = (a, b) => (b ? gcd(b, a % b) : a);
 const lcm = (a, b) => (a * b) / gcd(a, b);
 
@@ -78,6 +83,18 @@ export function inferSubType(q) {
     if (s.includes('$') || s.includes('糖果')) return 'm10_change';
     return 'm10_order';
   }
+  if (id === 'm8') {
+    if (s.includes('小括號') || s.includes('(')) return 'm8_mix_bracket';
+    if (s.includes('每盒') || s.includes('平均分給')) return 'm8_mix_word';
+    if (s.includes('÷')) return 'm8_mix_div_sub';
+    return 'm8_mix_mul_add';
+  }
+  if (id === 'm11') {
+    if (s.includes('分數')) return 'm11_dec_convert';
+    if (s.includes('位上的數字')) return 'm11_dec_place';
+    return 'm11_dec_compare';
+  }
+  if (id === 'm14') return q?.subType || 'bar_read';
   return '';
 }
 
@@ -121,10 +138,13 @@ export function getFirstStepHint(q) {
     if (s.includes('糖果')) return { zh: '先用除法計出每人分得幾多粒糖果，再減去小明吃掉的數量！', en: 'First divide to find how many candies each student gets, then subtract the ones eaten!' };
     return { zh: '謹記「先乘除，後加減」：先算出乘法或除法部分，最後先做加法或減法！', en: 'Follow order of operations: do multiplication or division first, then addition or subtraction!' };
   }
+  if (id === 'm8') return { zh: '先留意小括號，以及乘除和加減的先後次序；按規則完成第一步。', en: 'Check the brackets and operation order, then carry out the first step.' };
+  if (id === 'm11') return { zh: '先看清小數點的位置，再按題目要求比較位值或分數。', en: 'Check the decimal point, then focus on the place value or fraction requested.' };
+  if (id === 'm14') return { zh: '先找出刻度中每一格代表多少，再鎖定題目提到的棒形項目。', en: 'Check how much each grid interval represents, then locate the named bar.' };
   return { zh: '細心閱讀題目數字與單位，在草稿紙寫出算式逐步計算！', en: 'Read the numbers and units carefully, and write the equation step by step on the scratchpad!' };
 }
 
-export const GEN = {
+const BASE_GEN = {
   m1() {
     const tp = rnd(1, 6);
     if (tp === 1) {
@@ -135,6 +155,7 @@ export const GEN = {
         ...numOpts(ans, [ans + 10, ans - 10, a * (b + 1), a * (b - 1)]),
         exp: { zh: `拆開 ${b} = ${Math.floor(b / 10) * 10} + ${b % 10}，${a}×${Math.floor(b / 10) * 10} + ${a}×${b % 10} = ${ans}。`, en: `Split ${b} = ${Math.floor(b / 10) * 10} + ${b % 10}: ${a}×${Math.floor(b / 10) * 10} + ${a}×${b % 10} = ${ans}.` }
       };
+
     }
     if (tp === 2) {
       const a = rnd(112, 245), b = rnd(12, 24), ans = a * b;
@@ -721,6 +742,16 @@ export const GEN = {
     };
   }
 };
+
+export const GEN = Object.fromEntries(
+  Object.entries({ ...BASE_GEN, ...GEN_EXTRA, ...GEN_SPACE, ...GEN_DATA }).map(([modId, generate]) => [
+    modId,
+    (...args) => {
+      const question = generate(...args);
+      return standardizeScaffold(question, modId, question.scaffold?.step1Hint || getFirstStepHint({ ...question, modId }));
+    }
+  ])
+);
 
 export function makeQ(modId, subType = '') {
   const genFn = GEN[modId] || GEN.m1;

@@ -2,9 +2,10 @@ import { BADGES, BOSSES, GEAR, MODS, QUESTS } from "../config/constants.js";
 import { L, bi as translateBi, tx as translate } from "../config/i18n.js";
 import { SFX } from "../core/audio.js";
 import { checkBadges, freshState, getStats, getTopErrorSubTypes, recordMistake, recordSubAttempt, removeMistakeByUid, replaceState, save, spawnStarShower, state, STORE_KEY } from "../core/state.js";
-import { GEN, getFirstStepHint, inferSubType, makeQ, makeUniqueQ } from "../math/generators.js";
+import { GEN, getFirstStepHint, inferSubType, makeQ, makeUniqueQ, pick, shuf } from "../math/generators.js";
 import { applyKpKey, bindKeypad, getNumAnswer, keypadHTML, normMathStr, parseMathInput } from "../math/keypad.js";
-import { bossSVG, islandSVG, renderPrinceSVG } from "./svg-assets.js";
+import { bossSVG, islandSVG, renderGeometryDiagram, renderPrinceSVG } from "./svg-assets.js";
+import { advanceScaffold, clearScaffoldTimer, createScaffoldSession, highlightQuestion, renderScaffoldPanel, startScaffoldTimer, submitScaffoldStep } from "./scaffold-panel.js";
 import { Scratchpad, spHTML, spMem } from "./scratchpad.js";
 import { createReportExport } from "./report-export.js";
 
@@ -58,21 +59,33 @@ export function startGame() {
   /* =========================================================================
    * 10. RUNTIME CONTROLLER, HUD & TOASTS
    * ========================================================================= */
-  let tab = 'map', islandId = null, targetSub = '', pQ = null, pAns = false, pAnsRes = null, pHint = false;
-  let roundRec = [], roundDone = false, consecWrong = 0, roundSeen = new Set();
+  let tab = 'map', islandId = null, targetSub = '', pQ = null, pAns = false, pAnsRes = null, pScaffold = null;
+  let roundRec = [], roundDone = false, roundSeen = new Set();
   let kpPref = true, kpVal = '', bossKp = true, bossKpVal = '';
   let spOpen = false, spInst = null;
   let mFilter = 'all', mVariant = true, mOpen = new Set(), revRun = null;
   let shopCat = 'weapon', shopSpark = false, bossRun = null, bossTimer = null;
 
   const stopTimer = () => { if (bossTimer) { clearInterval(bossTimer); bossTimer = null; } };
+  function beginPracticeScaffold() {
+    if (pScaffold) clearScaffoldTimer(pScaffold);
+    const session = createScaffoldSession();
+    pScaffold = session;
+    startScaffoldTimer(session, () => {
+      if (pScaffold !== session || pAns) return;
+      advanceScaffold(session, 1);
+      render();
+    });
+  }
   const killSp = () => { if (spInst) { spInst.destroy(); spInst = null; } };
   const clearSpMem = () => { spMem.strokes.length = 0; if (spInst) spInst.clear(); };
   const onSpNextQ = () => { if (spMem.autoClr) clearSpMem(); };
   const scrollTopMobile = () => { if (window.innerWidth < 1024) window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const resetRoute = () => {
-    islandId = null; targetSub = ''; pQ = null; pAns = false; pAnsRes = null; pHint = false;
-    roundRec = []; roundDone = false; consecWrong = 0; roundSeen = new Set();
+    islandId = null; targetSub = ''; pQ = null; pAns = false; pAnsRes = null;
+    if (pScaffold) clearScaffoldTimer(pScaffold);
+    pScaffold = null;
+    roundRec = []; roundDone = false; roundSeen = new Set();
     kpVal = ''; bossKpVal = ''; revRun = null; bossRun = null;
     stopTimer(); clearSpMem();
   };
@@ -93,12 +106,11 @@ export function startGame() {
     targetSub = subType;
     roundRec = [];
     roundDone = false;
-    consecWrong = 0;
     roundSeen = new Set();
     pQ = makeUniqueQ(modId, roundSeen, subType);
     pAns = false;
     pAnsRes = null;
-    pHint = false;
+    beginPracticeScaffold();
     kpVal = '';
     render();
   }
@@ -177,7 +189,7 @@ export function startGame() {
           </div>
           <div class="float-slow my-1" style="animation-delay:${(i * 0.3).toFixed(1)}s">${islandSVG(m.id, m.c)}</div>
           <h3 class="text-base font-black text-white group-hover:text-amber-200">${bi(m.island)}</h3>
-          <p class="text-xs text-slate-300 mb-2.5">${bi(m.topic)}</p>
+          <p class="text-xs text-slate-300 mb-2.5">${bi(m.subtitle) || bi(m.topic)}</p>
           <div class="flex justify-between text-xs font-bold pt-2 border-t border-slate-700/60">
             <span class="text-slate-300">${tx('done')}: ${st.t}${acc !== null ? ` · ${acc}%` : ''}</span>
             <span class="text-amber-300">${tx('go')} ➜</span>
@@ -236,8 +248,8 @@ export function startGame() {
         </section>`;
       document.getElementById('ch-map').onclick = () => { SFX.click(); islandId = null; targetSub = ''; roundDone = false; render(); };
       document.getElementById('ch-next').onclick = () => {
-        SFX.click(); roundRec = []; roundDone = false; consecWrong = 0;
-        pQ = makeUniqueQ(m.id, roundSeen, targetSub); pAns = false; pAnsRes = null; pHint = false; kpVal = ''; render();
+        SFX.click(); roundRec = []; roundDone = false;
+        pQ = makeUniqueQ(m.id, roundSeen, targetSub); pAns = false; pAnsRes = null; kpVal = ''; beginPracticeScaffold(); render();
       };
       document.getElementById('ch-next-isl').onclick = () => {
         SFX.click(); startIsland(nextMod.id);
@@ -245,8 +257,10 @@ export function startGame() {
       return;
     }
 
-    if (!pQ || pQ.modId !== m.id) { pQ = makeUniqueQ(m.id, roundSeen, targetSub); pAns = false; pAnsRes = null; pHint = false; kpVal = ''; }
+    if (!pQ || pQ.modId !== m.id) { pQ = makeUniqueQ(m.id, roundSeen, targetSub); pAns = false; pAnsRes = null; kpVal = ''; beginPracticeScaffold(); }
     const q = pQ, svg = q.svgBi ? q.svgBi[state.lang] : '';
+    const diagram = q.diagram ? renderGeometryDiagram(q.diagram, state.lang, 'base', q.scaffold?.visual) : '';
+    const largeGeometry = ['m12', 'm13', 'm14'].includes(q.modId);
     const numAns = getNumAnswer(q), useKp = pAns && pAnsRes ? pAnsRes.viaKp : Boolean(numAns && kpPref);
     const stepNo = Math.min(5, roundRec.length + (pAns ? 0 : 1));
     const isFifthDone = pAns && roundRec.length >= 5;
@@ -268,16 +282,16 @@ export function startGame() {
           <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-700/60">
             <div class="flex items-center gap-3">
               <span class="px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-700 text-xs font-black" style="color:${m.c}">${m.code}</span>
-              <div><h2 class="text-lg font-black text-amber-200">${bi(m.island)}</h2><p class="text-xs text-slate-300">${bi(m.topic)}</p></div>
+              <div><h2 class="text-lg font-black text-amber-200">${bi(m.island)}</h2><p class="text-xs text-slate-300">${bi(m.subtitle) || bi(m.topic)}</p></div>
             </div>
             <div class="flex items-center gap-2">
-              <button id="b-phint" ${pHint || pAns ? 'disabled' : ''} class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-amber-200 disabled:opacity-50">${pHint ? tx('hintOn') : tx('hintBtn')}</button>
               ${numAns && !pAns ? `<button id="b-kp" class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-sky-200">${kpPref ? tx('mcMode') : tx('kpOn')}</button>` : ''}
             </div>
           </div>
-          <p class="text-base sm:text-lg font-bold text-white mb-4">${bi(q.q)}</p>
+          <p class="text-base sm:text-lg font-bold text-white mb-4">${highlightQuestion(q, state.lang, pScaffold?.level || 0)}</p>
+          ${diagram ? `<div class="mb-4 ${largeGeometry ? 'p-1' : 'p-3'} rounded-2xl bg-slate-950/60 border border-slate-700/70">${diagram}</div>` : ''}
+          ${renderScaffoldPanel(q, pScaffold || createScaffoldSession(), state.lang, tx, bi)}
           ${svg ? `<div class="mb-4 p-3 rounded-2xl bg-slate-950/60 border border-slate-700/70">${svg}</div>` : ''}
-          ${pHint ? `<div class="mb-4 p-3 rounded-2xl bg-amber-950/45 border border-amber-400/45 text-xs sm:text-sm text-amber-100"><strong>${tx('hintLabel')}</strong>${bi(getFirstStepHint(q))}</div>` : ''}
           ${useKp ? keypadHTML(numAns.includes('...'), pAns, pAns && pAnsRes ? pAnsRes.userDisp : kpVal) : `
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
               ${q.opts.map((o, i) => {
@@ -299,11 +313,21 @@ export function startGame() {
     if (spOpen) spInst = new Scratchpad(document.getElementById('sp-box'), bi(q.q), svg);
     document.getElementById('b-map').onclick = () => { SFX.click(); islandId = null; targetSub = ''; render(); };
     document.getElementById('b-sp').onclick = () => { SFX.click(); spOpen = !spOpen; render(); };
-    const hintBtn = document.getElementById('b-phint');
-    if (hintBtn) hintBtn.onclick = () => {
-      if (pHint || pAns) return;
-      if (state.stars < 5) { SFX.wrong(); toast(tx('noStar'), true); return; }
-      state.stars -= 5; pHint = true; SFX.click(); save(); render();
+    const unlockBtn = app.querySelector('[data-scaffold-unlock]');
+    if (unlockBtn) unlockBtn.onclick = () => {
+      if (pAns || !pScaffold || pScaffold.level >= 3) return;
+      advanceScaffold(pScaffold);
+      SFX.click();
+      render();
+    };
+    const scaffoldForm = app.querySelector('[data-scaffold-form]');
+    if (scaffoldForm) scaffoldForm.onsubmit = event => {
+      event.preventDefault();
+      if (!pScaffold || pAns) return;
+      const result = submitScaffoldStep(pScaffold, q, app.querySelector('[data-scaffold-input]')?.value);
+      SFX.click();
+      if (result.correct) pScaffold.wrongMessage = '';
+      render();
     };
     const kpBtn = document.getElementById('b-kp');
     if (kpBtn) kpBtn.onclick = () => { SFX.click(); kpPref = !kpPref; kpVal = ''; render(); };
@@ -328,7 +352,8 @@ export function startGame() {
     function finishPractice(ok, viaKp, userDisp = '', chIdx = -1) {
       pAns = true;
       state.totA++; state.st[m.id].t++;
-      recordSubAttempt(q, ok);
+      clearScaffoldTimer(pScaffold);
+      recordSubAttempt(q, ok, pScaffold?.level || 0);
       roundRec.push(ok);
       if (roundRec.length >= 5) {
         const okCnt = roundRec.filter(Boolean).length;
@@ -337,15 +362,13 @@ export function startGame() {
         if (okCnt === 5) state.perfectRounds = (state.perfectRounds || 0) + 1;
       }
       if (ok) {
-        consecWrong = 0;
         state.totC++; state.st[m.id].c++; state.streak++;
         state.bestStreak = Math.max(state.bestStreak || 0, state.streak);
         const cBonus = state.streak % 3 === 0 ? 10 : 0, kBonus = viaKp ? 5 : 0, earn = 20 + cBonus + kBonus;
         state.stars += earn; SFX.correct(state.streak);
         pAnsRes = { ok: true, viaKp, userDisp, chIdx, earn, cBonus, kBonus };
       } else {
-        consecWrong++;
-        state.streak = 0; recordMistake(q, chIdx >= 0 ? q.opts[chIdx] : userDisp); SFX.wrong();
+        state.streak = 0; recordMistake(q, chIdx >= 0 ? q.opts[chIdx] : userDisp, pScaffold?.level || 0); SFX.wrong();
         pAnsRes = { ok: false, viaKp, userDisp, chIdx, earn: 0, cBonus: 0, kBonus: 0 };
       }
       renderPracticeFb(pAnsRes);
@@ -366,16 +389,42 @@ export function startGame() {
       };
       const onSubmit = () => {
         if (pAns) return;
+        if (pScaffold?.level >= 3 && pScaffold.stepIndex < q.scaffold.subSteps.length) {
+          toast(tx('scaffoldStepsDone'), true);
+          return;
+        }
         const res = parseMathInput(kpVal, numAns);
         if (res.err) { SFX.wrong(); toast(tx(res.err), true); return; }
-        finishPractice(res.val === normMathStr(numAns), true, res.val);
+        const ok = res.val === normMathStr(numAns);
+        if (!ok && pScaffold && pScaffold.wrongAttempts < 2) {
+          pScaffold.wrongAttempts++;
+          pScaffold.wrongMessage = tx(pScaffold.wrongAttempts === 1 ? 'scaffoldWrong1' : 'scaffoldWrong2');
+          advanceScaffold(pScaffold, pScaffold.wrongAttempts + 1);
+          kpVal = '';
+          SFX.wrong();
+          render();
+          return;
+        }
+        finishPractice(ok, true, res.val);
       };
       bindKeypad(onKey, onSubmit);
     } else {
       const btns = app.querySelectorAll('[data-o]');
       btns.forEach(b => b.onclick = () => {
         if (pAns) return;
+        if (pScaffold?.level >= 3 && pScaffold.stepIndex < q.scaffold.subSteps.length) {
+          toast(tx('scaffoldStepsDone'), true);
+          return;
+        }
         const ch = +b.dataset.o, ok = ch === q.ansIdx;
+        if (!ok && pScaffold && pScaffold.wrongAttempts < 2) {
+          pScaffold.wrongAttempts++;
+          pScaffold.wrongMessage = tx(pScaffold.wrongAttempts === 1 ? 'scaffoldWrong1' : 'scaffoldWrong2');
+          advanceScaffold(pScaffold, pScaffold.wrongAttempts + 1);
+          SFX.wrong();
+          render();
+          return;
+        }
         btns.forEach(x => {
           const i = +x.dataset.o; x.disabled = true;
           if (i === q.ansIdx) x.className = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-emerald-100 bg-emerald-700/70 border-2 border-emerald-300 flex items-center gap-3';
@@ -396,10 +445,9 @@ export function startGame() {
       pQ = makeUniqueQ(m.id, roundSeen, targetSub);
       pAns = false;
       pAnsRes = null;
-      pHint = consecWrong >= 2;
+      beginPracticeScaffold();
       kpVal = '';
       render();
-      if (pHint) toast(tx('autoHintMsg'));
     };
   }
 
@@ -411,14 +459,14 @@ export function startGame() {
     clearSpMem();
     const seen = new Set(items.map(i => i.q?.zh).filter(Boolean));
     const queue = items.map(item => {
-      const needsImg = ['m3', 'm4', 'm9'].includes(item.modId) && !item.svgBi;
+      const needsImg = ['m3', 'm4', 'm5', 'm9', 'm12', 'm13', 'm14'].includes(item.modId) && !item.svgBi && !item.diagram;
       if (mVariant || needsImg) {
         const sub = item.subType || inferSubType(item);
         const vq = makeUniqueQ(item.modId, seen, sub);
         return { ...vq, uid: item.uid, isVar: true };
       }
       return {
-        modId: item.modId, q: item.q, svgBi: item.svgBi || null,
+        modId: item.modId, q: item.q, svgBi: item.svgBi || null, diagram: item.diagram || null,
         opts: item.opts, ansIdx: item.ansIdx, numAns: item.numAns ?? null, exp: item.exp,
         uid: item.uid, isVar: false
       };
@@ -447,6 +495,7 @@ export function startGame() {
       const open = mOpen.has(item.uid);
       const ansText = item.numAns || (item.opts && item.opts[item.ansIdx] ? bi(item.opts[item.ansIdx]) : '');
       const svg = item.svgBi ? item.svgBi[state.lang] : '';
+      const diagram = item.diagram ? renderGeometryDiagram(item.diagram, state.lang, 'base', item.scaffold?.visual) : '';
       return `
         <div class="p-4 rounded-2xl bg-slate-950/75 border border-slate-700/80">
           <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -460,6 +509,7 @@ export function startGame() {
             </div>
           </div>
           <p class="text-sm sm:text-base font-bold text-white mb-2">${bi(item.q)}</p>
+          ${diagram ? `<div class="mb-2 p-2.5 rounded-xl bg-slate-900/75 border border-slate-800">${diagram}</div>` : ''}
           ${svg
             ? `<div class="mist-svg mb-2 p-2.5 rounded-xl bg-slate-900/75 border border-slate-800">${svg}</div>`
             : (['m3', 'm4', 'm9'].includes(item.modId)
@@ -535,6 +585,8 @@ export function startGame() {
     const q = r.queue[r.idx];
     const m = MODS.find(x => x.id === q.modId) || MODS[0];
     const svg = q.svgBi ? q.svgBi[state.lang] : '';
+    const diagram = q.diagram ? renderGeometryDiagram(q.diagram, state.lang, 'base', q.scaffold?.visual) : '';
+    const largeGeometry = ['m12', 'm13', 'm14'].includes(q.modId);
     const numAns = getNumAnswer(q), useKp = r.ans && r.ansRes ? r.ansRes.viaKp : Boolean(numAns && kpPref);
 
     app.innerHTML = `
@@ -558,6 +610,7 @@ export function startGame() {
             </div>
           </div>
           <p class="text-base sm:text-lg font-bold text-white mb-4">${bi(q.q)}</p>
+          ${diagram ? `<div class="mb-4 ${largeGeometry ? 'p-1' : 'p-3'} rounded-2xl bg-slate-950/60 border border-slate-700/70">${diagram}</div>` : ''}
           ${svg ? `<div class="mb-4 p-3 rounded-2xl bg-slate-950/60 border border-slate-700/70">${svg}</div>` : ''}
           ${r.hint ? `<div class="mb-4 p-3 rounded-2xl bg-amber-950/45 border border-amber-400/45 text-xs sm:text-sm text-amber-100"><strong>${tx('hintLabel')}</strong>${bi(getFirstStepHint(q))}</div>` : ''}
           ${useKp ? keypadHTML(numAns.includes('...'), r.ans, r.ans && r.ansRes ? r.ansRes.userDisp : r.kpVal) : `
@@ -959,6 +1012,8 @@ export function startGame() {
     }
 
     const b = r.boss, q = r.q, svg = q.svgBi ? q.svgBi[state.lang] : '';
+    const diagram = q.diagram ? renderGeometryDiagram(q.diagram, state.lang, 'base', q.scaffold?.visual) : '';
+    const largeGeometry = ['m12', 'm13', 'm14'].includes(q.modId);
     const numAns = getNumAnswer(q), useKp = r.ans && r.ansRes ? r.ansRes.viaKp : Boolean(numAns && bossKp);
     const enraged = r.bHp <= r.bMax * 0.35;
     const remSec = Math.max(0, ((100 - r.chg) / 100) * (b.chgSec / (enraged ? 1.25 : 1)));
@@ -1009,6 +1064,7 @@ export function startGame() {
             ${numAns && !r.ans ? `<button id="bf-kp" class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-sky-200">${bossKp ? tx('mcMode') : tx('kpOn')}</button>` : ''}
           </div>
           <p class="text-base sm:text-lg font-bold text-white mb-4">${bi(q.q)}</p>
+          ${diagram ? `<div class="mb-4 ${largeGeometry ? 'p-1' : 'p-3'} rounded-2xl bg-slate-950/60 border border-slate-700/70">${diagram}</div>` : ''}
           ${svg ? `<div class="mb-4 p-3 rounded-2xl bg-slate-950/60 border border-slate-700/70">${svg}</div>` : ''}
           ${r.hintUsed ? `<div class="mb-4 p-3 rounded-2xl bg-amber-950/45 border border-amber-400/45 text-xs sm:text-sm text-amber-100"><strong>${tx('hintLabel')}</strong>${bi(getFirstStepHint(q))}</div>` : ''}
           ${useKp ? keypadHTML(numAns.includes('...'), r.ans, r.ans && r.ansRes ? r.ansRes.userDisp : bossKpVal) : `

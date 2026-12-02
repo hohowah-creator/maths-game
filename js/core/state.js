@@ -4,8 +4,16 @@ import { inferSubType } from "../math/generators.js";
 
 export const STORE_KEY = "star_wish_p4_v6";
 const clampTier = (cat, t) => Math.max(0, Math.min(GEAR[cat].length - 1, Number.isInteger(+t) ? +t : 0));
+const emptyScaffoldStats = () => ({
+  independentCorrect: 0,
+  assistedCorrect: 0,
+  independentAttemptsKnown: 0,
+  assistedAttemptsKnown: 0,
+  scaffoldLevels: { l0: 0, l1: 0, l2: 0, l3: 0 }
+});
 export function freshState() {
   const st = {}; MODS.forEach(m => { st[m.id] = { c: 0, t: 0 }; });
+  const scaffoldStats = {}; MODS.forEach(m => { scaffoldStats[m.id] = emptyScaffoldStats(); });
   return {
     lang: 'zh', mute: false, stars: 0, updatedAt: 0,
     own: { weapon: [0], cape: [0], pet: [0] },
@@ -13,7 +21,7 @@ export function freshState() {
     st, streak: 0, bestStreak: 0, totC: 0, totA: 0,
     perfectRounds: 0, revCleared: 0,
     bosses: [], claimedQ: [], dailyCnt: 0,
-    mistakes: [], subErr: {}, subStats: {}, badges: [],
+    mistakes: [], subErr: {}, subStats: {}, scaffoldStats, badges: [],
     stu: { name: '', cls: '4A', no: '' }
   };
 }
@@ -45,6 +53,38 @@ export function sanitizeState(p) {
           { c: Math.max(0, +stats?.c || 0), t: Math.max(0, +stats?.t || 0) }
         ]))
       : {},
+    scaffoldStats: Object.fromEntries(MODS.map(module => {
+      const saved = p.scaffoldStats?.[module.id];
+      if (!isPlainObj(saved)) {
+        return [module.id, { independentCorrect: null, assistedCorrect: null, scaffoldLevels: null }];
+      }
+      const nestedLevels = isPlainObj(saved.scaffoldLevels) ? saved.scaffoldLevels : saved;
+      const hasLevels = [0, 1, 2, 3].some(level =>
+        Object.hasOwn(nestedLevels, `l${level}`) || Object.hasOwn(nestedLevels, level)
+      );
+      const readCorrectCount = key => {
+        if (!Object.hasOwn(saved, key) || saved[key] === null || saved[key] === undefined) return null;
+        const value = Number(saved[key]);
+        return Number.isFinite(value) ? Math.max(0, value) : 0;
+      };
+      const readAttemptCount = key => {
+        if (!Object.hasOwn(saved, key) || saved[key] === null || saved[key] === undefined) return null;
+        const value = Number(saved[key]);
+        return Number.isFinite(value) ? Math.max(0, value) : 0;
+      };
+      return [module.id, {
+        independentCorrect: readCorrectCount('independentCorrect'),
+        assistedCorrect: readCorrectCount('assistedCorrect'),
+        independentAttemptsKnown: readAttemptCount('independentAttemptsKnown'),
+        assistedAttemptsKnown: readAttemptCount('assistedAttemptsKnown'),
+        scaffoldLevels: hasLevels
+          ? Object.fromEntries([0, 1, 2, 3].map(level => [
+              `l${level}`,
+              Math.max(0, Number(nestedLevels[`l${level}`] ?? nestedLevels[level]) || 0)
+            ]))
+          : null
+      }];
+    })),
     badges: Array.isArray(p.badges) ? [...new Set(p.badges.filter(id => typeof id === 'string'))] : [],
     mistakes: Array.isArray(p.mistakes)
       ? p.mistakes
@@ -107,26 +147,46 @@ export function getStats() {
   return { base, bonus, tot, power: Math.round(tot.atk * 2.2 + tot.hp * 0.45 + tot.def * 1.8) };
 }
 
-export function recordSubAttempt(q, correct) {
+export function recordSubAttempt(q, correct, scaffoldLevel = 0) {
   if (!q || !q.modId) return;
   const sub = q.subType || inferSubType(q);
   if (!sub) return;
   const stats = state.subStats[sub] || (state.subStats[sub] = { c: 0, t: 0 });
   stats.t++;
   if (correct) stats.c++;
+  const level = Math.max(0, Math.min(3, Math.floor(Number(scaffoldLevel) || 0)));
+  const scaffoldStats = state.scaffoldStats[q.modId] || (state.scaffoldStats[q.modId] = emptyScaffoldStats());
+  if (!scaffoldStats.scaffoldLevels) scaffoldStats.scaffoldLevels = { l0: 0, l1: 0, l2: 0, l3: 0 };
+  if (scaffoldStats.independentCorrect === null) scaffoldStats.independentCorrect = 0;
+  if (scaffoldStats.assistedCorrect === null) scaffoldStats.assistedCorrect = 0;
+  if (scaffoldStats.independentAttemptsKnown === null || scaffoldStats.independentAttemptsKnown === undefined) {
+    scaffoldStats.independentAttemptsKnown = 0;
+  }
+  if (scaffoldStats.assistedAttemptsKnown === null || scaffoldStats.assistedAttemptsKnown === undefined) {
+    scaffoldStats.assistedAttemptsKnown = 0;
+  }
+  scaffoldStats.scaffoldLevels[`l${level}`] = (scaffoldStats.scaffoldLevels[`l${level}`] || 0) + 1;
+  const attemptsKey = level === 0 ? 'independentAttemptsKnown' : 'assistedAttemptsKnown';
+  scaffoldStats[attemptsKey]++;
+  if (correct) {
+    const key = level === 0 ? 'independentCorrect' : 'assistedCorrect';
+    scaffoldStats[key]++;
+  }
 }
 
-export function recordMistake(q, userAnswer = null) {
+export function recordMistake(q, userAnswer = null, scaffoldLevel = 0) {
   if (!q || !q.modId || !q.q || !Array.isArray(q.opts)) return;
   const sub = q.subType || inferSubType(q);
   if (sub) state.subErr[sub] = (state.subErr[sub] || 0) + 1;
   const key = `${q.modId}|${q.q.zh}`;
   const idx = state.mistakes.findIndex(m => `${m.modId}|${m.q?.zh}` === key);
   const previous = idx >= 0 ? state.mistakes[idx] : null;
+  const level = Math.max(0, Math.min(3, Math.floor(Number(scaffoldLevel) || 0)));
   const entry = {
     uid: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     modId: q.modId, subType: sub,
-    q: q.q, svgBi: q.svgBi || null, userAnswer,
+    q: q.q, svgBi: q.svgBi || null, diagram: q.diagram || null, userAnswer,
+    scaffoldLevel: Math.max(level, Number(previous?.scaffoldLevel) || 0),
     errorCount: Math.max(0, Number(previous?.errorCount) || 0) + 1,
     opts: q.opts, ansIdx: q.ansIdx, numAns: q.numAns ?? null, exp: q.exp
   };
