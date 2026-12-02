@@ -2,10 +2,9 @@ import { collection, getDocs } from "https://www.gstatic.com/firebasejs/10.14.1/
 import { MODS, SUB_NAMES } from "../config/constants.js";
 import { bi } from "../config/i18n.js";
 import { db } from "../cloud/firebase-db.js";
-import { inferSubType } from "../math/generators.js";
+import { decodePlayer, formatAccuracy, TEACHER_PIN_SHA256 } from "./teacher-data.js";
 
 const ACCESS_KEY = "twsps_teacher_access_v1";
-const PIN = "2026";
 const app = document.getElementById("teacher-app");
 const modal = document.getElementById("teacher-modal");
 const state = { lang: "zh", players: [], cls: "", search: "", sort: "no", order: "asc", loading: false, error: "" };
@@ -15,6 +14,7 @@ const TEXT = {
     title: "教師管理後台", subtitle: "東華三院蔡榮星小學・P4 數學學習概覽",
     back: "← 返回學生遊戲", language: "EN", pinTitle: "教師專用入口", pinDesc: "請輸入教師 PIN 碼以檢視學生學習資料。",
     pinLabel: "教師 PIN 碼", pinPlaceholder: "輸入 PIN", unlock: "進入後台", pinError: "PIN 碼不正確，請重試。",
+    pinVerifyError: "無法驗證 PIN 碼，請使用安全連線後重試。",
     students: "總參與人數", accuracy: "平均正確率", stars: "總獲得星星", weakest: "全班最弱單元",
     filter: "篩選學生", allClasses: "全級", search: "搜尋姓名或學號", refresh: "重新載入",
     export: "匯出班級成績 CSV", moduleTitle: "單元與細分題型弱項分析",
@@ -35,6 +35,7 @@ const TEXT = {
     title: "Teacher Dashboard", subtitle: "TWGHs Tsoi Wing Sing Primary School · P4 Math Overview",
     back: "← Back to Student Game", language: "繁中", pinTitle: "Teacher Access", pinDesc: "Enter the teacher PIN to view student learning data.",
     pinLabel: "Teacher PIN", pinPlaceholder: "Enter PIN", unlock: "Unlock Dashboard", pinError: "Incorrect PIN. Please try again.",
+    pinVerifyError: "PIN verification failed. Please retry using a secure connection.",
     students: "Students", accuracy: "Average Accuracy", stars: "Stars Earned", weakest: "Weakest Module",
     filter: "Filter Students", allClasses: "All Classes", search: "Search name or class number", refresh: "Refresh",
     export: "Export Class Results CSV", moduleTitle: "Module & Subtopic Areas to Review",
@@ -58,50 +59,8 @@ const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, char => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
 }[char]));
 const number = value => Math.max(0, Number(value) || 0);
-const percent = (correct, total) => total ? `${Math.round(correct / total * 100)}%` : "—";
+const percent = formatAccuracy;
 const translation = value => bi(value, state.lang) || "—";
-
-function decodePlayer(doc) {
-  const raw = doc.data();
-  let save = {};
-  if (typeof raw.saveJson === "string") {
-    try { save = JSON.parse(raw.saveJson); }
-    catch (error) { console.warn(`Invalid saveJson for player ${doc.id}`, error); }
-  }
-  const student = save.stu || {};
-  const stats = save.st && typeof save.st === "object" ? save.st : {};
-  const mistakes = Array.isArray(save.mistakes) ? save.mistakes : [];
-  const subErr = save.subErr && typeof save.subErr === "object" ? save.subErr : {};
-  const subStats = save.subStats && typeof save.subStats === "object" ? save.subStats : {};
-  const modules = Object.fromEntries(MODS.map(module => {
-    const stat = stats[module.id] || {};
-    return [module.id, { c: number(stat.c), t: number(stat.t) }];
-  }));
-  const totalCorrect = number(save.totC) || Object.values(modules).reduce((sum, item) => sum + item.c, 0);
-  const totalQuestions = number(save.totA) || Object.values(modules).reduce((sum, item) => sum + item.t, 0);
-  const subErrors = { ...subErr };
-  if (!Object.keys(subErrors).length) {
-    mistakes.forEach(mistake => {
-      const key = mistake.subType || inferSubType(mistake);
-      if (key) subErrors[key] = number(subErrors[key]) + number(mistake.errorCount || 1);
-    });
-  }
-  const updatedAt = number(raw.updatedAt) || number(save.updatedAt);
-  return {
-    id: doc.id,
-    cls: String(raw.cls || student.cls || ""),
-    no: String(raw.no || student.no || ""),
-    name: String(student.name || raw.name || raw.nick || ""),
-    stars: number(raw.stars ?? save.stars),
-    totalCorrect,
-    totalQuestions,
-    modules,
-    mistakes,
-    subErrors,
-    subStats,
-    updatedAt
-  };
-}
 
 function visiblePlayers() {
   const needle = state.search.trim().toLocaleLowerCase();
@@ -151,16 +110,24 @@ function renderPin(error = false) {
       <form id="pin-form">
         <label for="teacher-pin" class="block text-sm font-bold text-sky-100 mb-2">${escapeHtml(t("pinLabel"))}</label>
         <input id="teacher-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="12" required class="w-full rounded-xl bg-slate-950/80 border border-slate-600 px-4 py-3 text-white outline-none focus:border-amber-300" placeholder="${escapeHtml(t("pinPlaceholder"))}" />
-        ${error ? `<p class="text-sm text-rose-300 mt-2" role="alert">${escapeHtml(t("pinError"))}</p>` : ""}
+        ${error ? `<p class="text-sm text-rose-300 mt-2" role="alert">${escapeHtml(t(error === true ? "pinError" : error))}</p>` : ""}
         <button class="gold-btn w-full rounded-xl px-4 py-3 mt-4">${escapeHtml(t("unlock"))}</button>
       </form>
     </section>`;
   document.getElementById("lang-toggle").onclick = toggleLanguage;
-  document.getElementById("pin-form").onsubmit = event => {
+  document.getElementById("pin-form").onsubmit = async event => {
     event.preventDefault();
-    if (document.getElementById("teacher-pin").value !== PIN) return renderPin(true);
-    sessionStorage.setItem(ACCESS_KEY, "1");
-    renderDashboard();
+    const pin = document.getElementById("teacher-pin").value;
+    try {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pin));
+      const hash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
+      if (hash !== TEACHER_PIN_SHA256) return renderPin(true);
+      sessionStorage.setItem(ACCESS_KEY, "1");
+      renderDashboard();
+    } catch (error) {
+      console.error("Teacher PIN verification failed", error);
+      renderPin("pinVerifyError");
+    }
   };
 }
 
@@ -352,7 +319,7 @@ async function loadPlayers() {
   renderDashboard();
   try {
     const snapshot = await getDocs(collection(db, "players"));
-    state.players = snapshot.docs.map(decodePlayer);
+    state.players = snapshot.docs.map(doc => decodePlayer(doc.id, doc.data()));
   } catch (error) {
     console.error("Failed to load Firestore players collection", error);
     state.error = error?.message || String(error);
