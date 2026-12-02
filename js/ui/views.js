@@ -513,7 +513,7 @@ export function startGame() {
           ${diagram ? `<div class="mb-2 p-2.5 rounded-xl bg-slate-900/75 border border-slate-800">${diagram}</div>` : ''}
           ${svg
             ? `<div class="mist-svg mb-2 p-2.5 rounded-xl bg-slate-900/75 border border-slate-800">${svg}</div>`
-            : (['m3', 'm4', 'm5', 'm9'].includes(item.modId)
+            : (!item.diagram && ['m3', 'm4', 'm5', 'm9', 'm12', 'm13', 'm14'].includes(item.modId)
               ? `<div class="mb-2 px-3 py-1.5 rounded-xl bg-slate-900/75 border border-slate-800 text-xs font-bold text-sky-300">${state.lang === 'zh' ? '🖼️ 圖形題（跨裝置存檔已精簡圖片，點擊「單題重練」將自動生成新圖）' : '🖼️ Diagram Question (image omitted in compact save; click "Retry" to generate a new diagram)'}</div>`
               : '')}
           ${open ? `
@@ -794,7 +794,6 @@ export function startGame() {
       const owned = state.own[shopCat].includes(it.t);
       const eqd = state.eq[shopCat] === it.t;
       const canForge = !owned && it.t === maxOwnedTier + 1;
-      const locked = !owned && !canForge;
       return `
         <div class="p-4 rounded-2xl bg-slate-950/75 border ${eqd ? 'border-amber-300 shadow-lg' : owned ? 'border-emerald-400/35' : 'border-slate-700/80'} flex flex-col justify-between">
           <div>
@@ -891,6 +890,9 @@ export function startGame() {
     bossKpVal = '';
     bossTimer = setInterval(() => {
       if (!bossRun || bossRun.over || bossRun.ans || bossRun.paused || tab !== 'boss') return;
+      const resetModal = document.getElementById('reset-modal');
+      const onlineModal = document.getElementById('twsps-ol-modal');
+      if ((resetModal && !resetModal.classList.contains('hidden')) || (onlineModal && !onlineModal.classList.contains('hidden'))) return;
       const enraged = bossRun.bHp <= bossRun.bMax * 0.35;
       const step = (100 / (bossRun.boss.chgSec * 10)) * (enraged ? 1.25 : 1);
       bossRun.chg = Math.min(100, bossRun.chg + step);
@@ -1467,7 +1469,7 @@ export function startGame() {
     if (rOpen || olOpen) return;
 
     const tag = document.activeElement && document.activeElement.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
     if (e.key === 'Enter' || e.key === ' ') {
       const nextBtn = ['p-next', 'rv-nx', 'bf-nx']
