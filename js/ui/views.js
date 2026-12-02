@@ -1,0 +1,1474 @@
+import { BADGES, BOSSES, GEAR, MODS, QUESTS } from "../config/constants.js";
+import { L, bi as translateBi, tx as translate } from "../config/i18n.js";
+import { SFX } from "../core/audio.js";
+import { checkBadges, freshState, getStats, getTopErrorSubTypes, recordMistake, removeMistakeByUid, replaceState, save, spawnStarShower, state, STORE_KEY } from "../core/state.js";
+import { GEN, getFirstStepHint, inferSubType, makeQ, makeUniqueQ } from "../math/generators.js";
+import { applyKpKey, bindKeypad, getNumAnswer, keypadHTML, normMathStr, parseMathInput } from "../math/keypad.js";
+import { bossSVG, islandSVG, renderPrinceSVG } from "./svg-assets.js";
+import { Scratchpad, spHTML, spMem } from "./scratchpad.js";
+import { createReportExport } from "./report-export.js";
+
+
+
+export const VIEW_TABS = Object.freeze(['map', 'mistakes', 'quests', 'shop', 'boss', 'report']);
+
+export function renderView({ tab, islandId, revRun, bossRun, app, views }) {
+  if (tab === 'map') return (islandId ? views.practice : views.map)(app);
+  if (tab === 'mistakes') return (revRun ? views.revenge : views.mistakes)(app);
+  if (tab === 'quests') return views.quests(app);
+  if (tab === 'shop') return views.shop(app);
+  if (tab === 'boss') return (bossRun ? views.bossFight : views.bossList)(app);
+  return views.report(app);
+}
+
+export function startGame() {
+  const tx = key => translate(key, state.lang);
+  const bi = value => translateBi(value, state.lang);
+  const escHtml = value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  function getRank() {
+    const c = state.totC, b = state.bosses.length;
+    if (c >= 200 && b >= 10) return { zh: '🏆 蔡榮星傳奇大宗師', en: '🏆 TWSPS Grandmaster' };
+    if (c >= 140) return { zh: '👑 明日領袖大師', en: '👑 Tomorrow\'s Leader Master' };
+    if (c >= 90) return { zh: '☀️ 榮星金陽師', en: '☀️ Wing Sing Gold Sun' };
+    if (c >= 50) return { zh: '🌙 忠信銀月使', en: '🌙 Loyal Silver Moon' };
+    if (c >= 20) return { zh: '⭐ 勤學銅星士', en: '⭐ Diligent Bronze Star' };
+    return { zh: '🌱 榮星見習生', en: '🌱 Wing Sing Trainee' };
+  }
+
+  function findWeakestModule() {
+    let best = MODS[0], bestScore = Infinity, bestSub = '';
+    MODS.forEach(m => {
+      const st = state.st[m.id] || { c: 0, t: 0 };
+      const score = st.t === 0 ? -1 : (st.c / st.t);
+      if (score < bestScore) { bestScore = score; best = m; }
+    });
+    const topErrs = getTopErrorSubTypes(3);
+    const errInMod = topErrs.find(e => e.key.startsWith(best.id + '_'));
+    if (errInMod) bestSub = errInMod.key;
+    else if (topErrs.length) {
+      const mPrefix = topErrs[0].key.split('_')[0];
+      const found = MODS.find(x => x.id === mPrefix);
+      if (found && bestScore >= 0.7) { best = found; bestSub = topErrs[0].key; }
+    }
+    return { mod: best, subType: bestSub };
+  }
+
+  const { exportPNG, copyReport } = createReportExport({ getRank, verifyCode, getTopErrorSubTypes, toast });
+  /* =========================================================================
+   * 10. RUNTIME CONTROLLER, HUD & TOASTS
+   * ========================================================================= */
+  let tab = 'map', islandId = null, targetSub = '', pQ = null, pAns = false, pAnsRes = null, pHint = false;
+  let roundRec = [], roundDone = false, consecWrong = 0, roundSeen = new Set();
+  let kpPref = true, kpVal = '', bossKp = true, bossKpVal = '';
+  let spOpen = false, spInst = null;
+  let mFilter = 'all', mVariant = true, mOpen = new Set(), revRun = null;
+  let shopCat = 'weapon', shopSpark = false, bossRun = null, bossTimer = null;
+
+  const stopTimer = () => { if (bossTimer) { clearInterval(bossTimer); bossTimer = null; } };
+  const killSp = () => { if (spInst) { spInst.destroy(); spInst = null; } };
+  const clearSpMem = () => { spMem.strokes.length = 0; if (spInst) spInst.clear(); };
+  const onSpNextQ = () => { if (spMem.autoClr) clearSpMem(); };
+  const scrollTopMobile = () => { if (window.innerWidth < 1024) window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const resetRoute = () => {
+    islandId = null; targetSub = ''; pQ = null; pAns = false; pAnsRes = null; pHint = false;
+    roundRec = []; roundDone = false; consecWrong = 0; roundSeen = new Set();
+    kpVal = ''; bossKpVal = ''; revRun = null; bossRun = null;
+    stopTimer(); clearSpMem();
+  };
+
+  function toast(msg, warn = false) {
+    const el = document.createElement('div');
+    el.className = `${warn ? 'bg-rose-950/95 border-rose-400/60 text-rose-100' : 'bg-indigo-950/95 border-amber-300/60 text-amber-100'} border px-4 py-2.5 rounded-2xl shadow-xl text-sm font-bold text-center transition-all duration-300`;
+    el.textContent = msg;
+    document.getElementById('toasts').appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; }, 1900);
+    setTimeout(() => el.remove(), 2250);
+  }
+
+  function startIsland(modId, subType = '') {
+    clearSpMem();
+    tab = 'map';
+    islandId = modId;
+    targetSub = subType;
+    roundRec = [];
+    roundDone = false;
+    consecWrong = 0;
+    roundSeen = new Set();
+    pQ = makeUniqueQ(modId, roundSeen, subType);
+    pAns = false;
+    pAnsRes = null;
+    pHint = false;
+    kpVal = '';
+    render();
+  }
+
+  function startWeakestTraining() {
+    const { mod, subType } = findWeakestModule();
+    SFX.click();
+    startIsland(mod.id, subType);
+    toast(`${tx('weakestToast')}${mod.code} ${bi(mod.topic)}`);
+  }
+
+  function claimableCount() {
+    let n = Math.max(0, Math.floor(state.totC / 5) - state.dailyCnt);
+    QUESTS.forEach(q => { if (!state.claimedQ.includes(q.id) && q.fn(state) >= q.tgt) n++; });
+    return n;
+  }
+
+  function updateHUD() {
+    const s = getStats();
+    document.getElementById('hud-school-tag').textContent = tx('schoolFull');
+    document.getElementById('hud-motto').textContent = `${bi(getRank())} ｜ ${tx('mottoPill')}`;
+    document.getElementById('hud-title').textContent = tx('title');
+    document.getElementById('hud-stars').textContent = state.stars;
+    document.getElementById('hud-atk').textContent = s.tot.atk;
+    document.getElementById('hud-hp').textContent = s.tot.hp;
+    document.getElementById('hud-def').textContent = s.tot.def;
+    document.getElementById('hud-pwr').textContent = s.power;
+    document.getElementById('hud-boss').textContent = `${state.bosses.length}/10`;
+    document.getElementById('btn-mute').textContent = state.mute ? '🔇' : '🔊';
+    document.getElementById('btn-lang').textContent = tx('lang');
+    document.getElementById('btn-reset').textContent = `🔄 ${tx('reset')}`;
+    document.getElementById('hud-avatar').innerHTML = renderPrinceSVG(state.eq, 58);
+
+    const qBadge = claimableCount(), mBadge = state.mistakes.length;
+    document.getElementById('nav-bar').innerHTML = VIEW_TABS.map(k => {
+      const cnt = k === 'quests' ? qBadge : k === 'mistakes' ? mBadge : 0;
+      const bg = k === 'mistakes' ? 'bg-amber-500 text-slate-950' : 'bg-rose-500 text-white';
+      return `<button data-tab="${k}" class="relative shrink-0 px-4 py-2.5 rounded-2xl text-sm font-extrabold transition ${tab === k ? 'gold-btn' : 'sky-btn text-slate-200'}">
+        ${L[state.lang].tabs[k]}${cnt ? `<span class="ml-1.5 inline-flex items-center justify-center px-1.5 min-w-[20px] h-5 rounded-full ${bg} text-[11px] font-black">${cnt}</span>` : ''}
+      </button>`;
+    }).join('');
+    document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+      SFX.click(); tab = b.dataset.tab;
+      if (tab === 'map') { islandId = null; targetSub = ''; }
+      if (tab === 'mistakes') revRun = null;
+      if (tab === 'boss') { stopTimer(); bossRun = null; }
+      render();
+    });
+  }
+
+  function render() {
+    killSp();
+    if (tab !== 'boss') stopTimer();
+    updateHUD();
+    const app = document.getElementById('app');
+    renderView({ tab, islandId, revRun, bossRun, app, views: {
+      map: viewMap, practice: viewPractice, mistakes: viewMistakes, revenge: viewRevenge,
+      quests: viewQuests, shop: viewShop, bossList: viewBossList, bossFight: viewBossFight,
+      report: viewReport
+    } });
+  }
+
+  /* -------------------------------------------------------------------------
+   * TAB 1: ARCHIPELAGO MAP & 5-QUESTION ROUND PRACTICE ARENA
+   * ------------------------------------------------------------------------- */
+  function viewMap(app) {
+    const cards = MODS.map((m, i) => {
+      const st = state.st[m.id], acc = st.t ? Math.round((st.c / st.t) * 100) : null;
+      const stars = !st.c ? 0 : (st.c >= 8 && acc >= 80 ? 3 : st.c >= 4 && acc >= 65 ? 2 : 1);
+      const zig = i % 2 === 1 ? 'md:translate-y-3' : '';
+      return `
+        <button data-isl="${m.id}" class="card group rounded-3xl p-4 text-left hover:border-amber-300/70 transition ${zig}">
+          <div class="flex justify-between items-center mb-1">
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-black bg-slate-900 border border-slate-700" style="color:${m.c}">${m.code}</span>
+            <span class="text-sm">${[1, 2, 3].map(n => `<span class="${n <= stars ? 'text-amber-300' : 'text-slate-600'}">★</span>`).join('')}</span>
+          </div>
+          <div class="float-slow my-1" style="animation-delay:${(i * 0.3).toFixed(1)}s">${islandSVG(m.id, m.c)}</div>
+          <h3 class="text-base font-black text-white group-hover:text-amber-200">${bi(m.island)}</h3>
+          <p class="text-xs text-slate-300 mb-2.5">${bi(m.topic)}</p>
+          <div class="flex justify-between text-xs font-bold pt-2 border-t border-slate-700/60">
+            <span class="text-slate-300">${tx('done')}: ${st.t}${acc !== null ? ` · ${acc}%` : ''}</span>
+            <span class="text-amber-300">${tx('go')} ➜</span>
+          </div>
+        </button>`;
+    }).join('');
+
+    app.innerHTML = `
+      <section class="card rounded-3xl p-4 sm:p-6">
+        <div class="flex flex-wrap items-end justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-black text-amber-200">🗺️ ${tx('mapT')}</h2>
+            <p class="text-xs sm:text-sm text-slate-300 mt-1">${tx('mapS')}</p>
+            <div class="mt-1.5 inline-block px-2.5 py-0.5 rounded-full bg-amber-400/15 border border-amber-300/35 text-[11px] font-extrabold text-amber-200">${tx('starRule')}</div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="map-weakest" class="sky-btn px-3.5 py-1.5 rounded-xl text-xs font-extrabold text-sky-200 border-sky-400/40">${tx('trainWeakest')}</button>
+            <span class="px-3 py-1.5 rounded-xl bg-indigo-950 border border-amber-400/30 text-xs font-bold text-amber-200">🔥 ${tx('streak')}: ${state.streak}</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pb-3">${cards}</div>
+      </section>`;
+    document.getElementById('map-weakest').onclick = startWeakestTraining;
+    app.querySelectorAll('[data-isl]').forEach(b => b.onclick = () => {
+      SFX.click();
+      startIsland(b.dataset.isl);
+    });
+  }
+
+  function viewPractice(app) {
+    const mIdx = Math.max(0, MODS.findIndex(x => x.id === islandId));
+    const m = MODS[mIdx];
+    const nextMod = MODS[(mIdx + 1) % MODS.length];
+
+    if (roundDone) {
+      const okCnt = roundRec.filter(Boolean).length;
+      const chestRw = [5, 10, 15, 25, 35, 50][okCnt] || 15;
+      app.innerHTML = `
+        <section class="card rounded-3xl p-6 max-w-lg mx-auto text-center">
+          <div class="text-5xl mb-2 animate-bounce">🎁</div>
+          <h2 class="text-2xl font-black text-amber-200 mb-1">${tx('chestT')}</h2>
+          <p class="text-xs sm:text-sm text-slate-300 mb-4">${tx('chestS')}</p>
+          <div class="flex justify-center gap-2 mb-4">
+            ${[0, 1, 2, 3, 4].map(i => `<span class="w-8 h-8 rounded-full flex items-center justify-center text-sm font-black ${roundRec[i] ? 'bg-emerald-500/25 border-2 border-emerald-400 text-emerald-200' : 'bg-rose-500/25 border-2 border-rose-400 text-rose-200'}">${roundRec[i] ? '✓' : '✕'}</span>`).join('')}
+          </div>
+          <div class="p-4 rounded-2xl bg-slate-950/75 border border-amber-300/40 mb-5">
+            <div class="text-xs text-slate-400 font-bold mb-1">${tx('chestScore')}</div>
+            <div class="text-2xl font-black text-white mb-2">${okCnt} / 5</div>
+            <div class="inline-block px-4 py-1.5 rounded-xl bg-amber-400/20 border border-amber-300/50 text-amber-200 font-black">+${chestRw}⭐</div>
+          </div>
+          <div class="flex flex-wrap justify-center gap-2.5">
+            <button id="ch-map" class="sky-btn px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-bold text-slate-200">${tx('backMap')}</button>
+            <button id="ch-next" class="gold-btn px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-black">${tx('nextRound')}</button>
+            <button id="ch-next-isl" class="sky-btn px-4 py-2.5 rounded-2xl text-xs sm:text-sm font-extrabold text-sky-200 border-sky-400/45">${tx('nextIsland')} (${nextMod.code})</button>
+          </div>
+        </section>`;
+      document.getElementById('ch-map').onclick = () => { SFX.click(); islandId = null; targetSub = ''; roundDone = false; render(); };
+      document.getElementById('ch-next').onclick = () => {
+        SFX.click(); roundRec = []; roundDone = false; consecWrong = 0;
+        pQ = makeUniqueQ(m.id, roundSeen, targetSub); pAns = false; pAnsRes = null; pHint = false; kpVal = ''; render();
+      };
+      document.getElementById('ch-next-isl').onclick = () => {
+        SFX.click(); startIsland(nextMod.id);
+      };
+      return;
+    }
+
+    if (!pQ || pQ.modId !== m.id) { pQ = makeUniqueQ(m.id, roundSeen, targetSub); pAns = false; pAnsRes = null; pHint = false; kpVal = ''; }
+    const q = pQ, svg = q.svgBi ? q.svgBi[state.lang] : '';
+    const numAns = getNumAnswer(q), useKp = pAns && pAnsRes ? pAnsRes.viaKp : Boolean(numAns && kpPref);
+    const stepNo = Math.min(5, roundRec.length + (pAns ? 0 : 1));
+    const isFifthDone = pAns && roundRec.length >= 5;
+
+    app.innerHTML = `
+      <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+        <button id="b-map" class="sky-btn px-4 py-2 rounded-xl text-sm font-bold text-slate-200">${tx('backMap')}</button>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-slate-700 text-xs font-black text-slate-300">
+            <span>${tx('roundLbl')} ${stepNo}/5</span>
+            <span class="flex gap-1 ml-1">${[0, 1, 2, 3, 4].map(i => `<span class="w-2.5 h-2.5 rounded-full ${i < roundRec.length ? (roundRec[i] ? 'bg-emerald-400' : 'bg-rose-400') : i === roundRec.length ? 'bg-amber-300 animate-pulse' : 'bg-slate-700'}"></span>`).join('')}</span>
+          </div>
+          <span class="px-3 py-1.5 rounded-xl bg-amber-400/15 border border-amber-300/40 text-xs sm:text-sm font-extrabold text-amber-200">🔥 ${tx('streak')}: ${state.streak}</span>
+          <button id="b-sp" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold ${spOpen ? 'gold-btn' : 'sky-btn text-amber-200'}">${tx('spBtn')}</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 ${spOpen ? 'lg:grid-cols-12' : ''} gap-4 items-stretch">
+        <div class="${spOpen ? 'lg:col-span-7' : 'max-w-3xl mx-auto w-full'} card rounded-3xl p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-700/60">
+            <div class="flex items-center gap-3">
+              <span class="px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-700 text-xs font-black" style="color:${m.c}">${m.code}</span>
+              <div><h2 class="text-lg font-black text-amber-200">${bi(m.island)}</h2><p class="text-xs text-slate-300">${bi(m.topic)}</p></div>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="b-phint" ${pHint || pAns ? 'disabled' : ''} class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-amber-200 disabled:opacity-50">${pHint ? tx('hintOn') : tx('hintBtn')}</button>
+              ${numAns && !pAns ? `<button id="b-kp" class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-sky-200">${kpPref ? tx('mcMode') : tx('kpOn')}</button>` : ''}
+            </div>
+          </div>
+          <p class="text-base sm:text-lg font-bold text-white mb-4">${bi(q.q)}</p>
+          ${svg ? `<div class="mb-4 p-3 rounded-2xl bg-slate-950/60 border border-slate-700/70">${svg}</div>` : ''}
+          ${pHint ? `<div class="mb-4 p-3 rounded-2xl bg-amber-950/45 border border-amber-400/45 text-xs sm:text-sm text-amber-100"><strong>${tx('hintLabel')}</strong>${bi(getFirstStepHint(q))}</div>` : ''}
+          ${useKp ? keypadHTML(numAns.includes('...'), pAns, pAns && pAnsRes ? pAnsRes.userDisp : kpVal) : `
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+              ${q.opts.map((o, i) => {
+                let cls = 'sky-btn p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-white flex items-center gap-3';
+                if (pAns && pAnsRes) {
+                  if (i === q.ansIdx) cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-emerald-100 bg-emerald-700/70 border-2 border-emerald-300 flex items-center gap-3';
+                  else if (i === pAnsRes.chIdx) cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-rose-100 bg-rose-800/70 border-2 border-rose-300 flex items-center gap-3';
+                  else cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-slate-400 bg-slate-900/40 border border-slate-800 flex items-center gap-3';
+                }
+                return `<button data-o="${i}" ${pAns ? 'disabled' : ''} class="${cls}"><span class="w-7 h-7 rounded-full bg-slate-900 border border-amber-300/40 text-amber-200 text-xs font-black flex items-center justify-center shrink-0">${'ABCD'[i]}</span><span>${bi(o)}</span></button>`;
+              }).join('')}
+            </div>`}
+          <div id="p-fb" class="hidden rounded-2xl p-4 border mb-4 text-xs sm:text-sm"></div>
+          <div class="flex justify-end"><button id="p-next" class="hidden gold-btn px-6 py-3 rounded-2xl text-sm">${isFifthDone ? tx('openChestBtn') : tx('next')}</button></div>
+        </div>
+        ${spOpen ? `<div id="sp-box" class="lg:col-span-5">${spHTML()}</div>` : ''}
+      </div>`;
+
+    if (spOpen) spInst = new Scratchpad(document.getElementById('sp-box'), bi(q.q), svg);
+    document.getElementById('b-map').onclick = () => { SFX.click(); islandId = null; targetSub = ''; render(); };
+    document.getElementById('b-sp').onclick = () => { SFX.click(); spOpen = !spOpen; render(); };
+    const hintBtn = document.getElementById('b-phint');
+    if (hintBtn) hintBtn.onclick = () => {
+      if (pHint || pAns) return;
+      if (state.stars < 5) { SFX.wrong(); toast(tx('noStar'), true); return; }
+      state.stars -= 5; pHint = true; SFX.click(); save(); render();
+    };
+    const kpBtn = document.getElementById('b-kp');
+    if (kpBtn) kpBtn.onclick = () => { SFX.click(); kpPref = !kpPref; kpVal = ''; render(); };
+
+    const fb = document.getElementById('p-fb'), nx = document.getElementById('p-next');
+
+    function renderPracticeFb(res) {
+      if (roundRec.length >= 5) nx.textContent = tx('openChestBtn');
+      if (res.ok) {
+        fb.className = 'rounded-2xl p-4 border mb-4 text-xs sm:text-sm bg-emerald-950/60 border-emerald-400/50 text-emerald-100';
+        fb.innerHTML = `<div class="font-black text-sm mb-1">✅ ${tx('right')} +${res.earn}⭐${res.cBonus ? ` (${tx('combo')} +10⭐)` : ''}${res.kBonus ? ` (${tx('antiGuess')})` : ''}</div><div><strong>${tx('exp')}：</strong>${bi(q.exp)}</div>`;
+      } else {
+        const extra = res.viaKp ? `<div class="mb-1 text-amber-200">${tx('yourAns')}<strong>${escHtml(res.userDisp)}</strong> · ${tx('ansIs')}<strong>${escHtml(numAns)}</strong></div>` : '';
+        fb.className = 'rounded-2xl p-4 border mb-4 text-xs sm:text-sm bg-rose-950/60 border-rose-400/50 text-rose-100';
+        fb.innerHTML = `<div class="font-black text-sm mb-1">💫 ${tx('wrong')} <span class="text-amber-300 text-xs">(${tx('savedBox')})</span></div>${extra}<div><strong>${tx('exp')}：</strong>${bi(q.exp)}</div>`;
+      }
+      fb.classList.remove('hidden'); nx.classList.remove('hidden');
+    }
+
+    if (pAns && pAnsRes) renderPracticeFb(pAnsRes);
+
+    function finishPractice(ok, viaKp, userDisp = '', chIdx = -1) {
+      pAns = true;
+      state.totA++; state.st[m.id].t++;
+      roundRec.push(ok);
+      if (roundRec.length >= 5) {
+        const okCnt = roundRec.filter(Boolean).length;
+        const chestRw = [5, 10, 15, 25, 35, 50][okCnt] || 15;
+        state.stars += chestRw;
+        if (okCnt === 5) state.perfectRounds = (state.perfectRounds || 0) + 1;
+      }
+      if (ok) {
+        consecWrong = 0;
+        state.totC++; state.st[m.id].c++; state.streak++;
+        state.bestStreak = Math.max(state.bestStreak || 0, state.streak);
+        const cBonus = state.streak % 3 === 0 ? 10 : 0, kBonus = viaKp ? 5 : 0, earn = 20 + cBonus + kBonus;
+        state.stars += earn; SFX.correct(state.streak);
+        pAnsRes = { ok: true, viaKp, userDisp, chIdx, earn, cBonus, kBonus };
+      } else {
+        consecWrong++;
+        state.streak = 0; recordMistake(q); SFX.wrong();
+        pAnsRes = { ok: false, viaKp, userDisp, chIdx, earn: 0, cBonus: 0, kBonus: 0 };
+      }
+      renderPracticeFb(pAnsRes);
+      if (viaKp) {
+        const kpWrap = document.getElementById('kp-wrap');
+        if (kpWrap) kpWrap.outerHTML = keypadHTML(numAns.includes('...'), true, userDisp);
+      }
+      checkBadges(toast); save(); updateHUD();
+    }
+
+    if (useKp) {
+      const disp = document.getElementById('kp-disp');
+      const syncKp = () => { if (disp) disp.textContent = kpVal || '_'; };
+      syncKp();
+      const onKey = k => {
+        if (pAns) return;
+        SFX.click(); kpVal = applyKpKey(kpVal, k, numAns.includes('...')); syncKp();
+      };
+      const onSubmit = () => {
+        if (pAns) return;
+        const res = parseMathInput(kpVal, numAns);
+        if (res.err) { SFX.wrong(); toast(tx(res.err), true); return; }
+        finishPractice(res.val === normMathStr(numAns), true, res.val);
+      };
+      bindKeypad(onKey, onSubmit);
+    } else {
+      const btns = app.querySelectorAll('[data-o]');
+      btns.forEach(b => b.onclick = () => {
+        if (pAns) return;
+        const ch = +b.dataset.o, ok = ch === q.ansIdx;
+        btns.forEach(x => {
+          const i = +x.dataset.o; x.disabled = true;
+          if (i === q.ansIdx) x.className = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-emerald-100 bg-emerald-700/70 border-2 border-emerald-300 flex items-center gap-3';
+          else if (i === ch) x.className = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-rose-100 bg-rose-800/70 border-2 border-rose-300 flex items-center gap-3';
+          else x.className = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-slate-400 bg-slate-900/40 border border-slate-800 flex items-center gap-3';
+        });
+        finishPractice(ok, false, '', ch);
+      });
+    }
+
+    nx.onclick = () => {
+      SFX.click();
+      scrollTopMobile();
+      if (roundRec.length >= 5) {
+        roundDone = true; SFX.win(); spawnStarShower(26); render(); return;
+      }
+      onSpNextQ();
+      pQ = makeUniqueQ(m.id, roundSeen, targetSub);
+      pAns = false;
+      pAnsRes = null;
+      pHint = consecWrong >= 2;
+      kpVal = '';
+      render();
+      if (pHint) toast(tx('autoHintMsg'));
+    };
+  }
+
+  /* -------------------------------------------------------------------------
+   * TAB 2: MISTAKE BOX & REVENGE BATTLE
+   * ------------------------------------------------------------------------- */
+  function startRevenge(items) {
+    if (!items || !items.length) return;
+    clearSpMem();
+    const seen = new Set(items.map(i => i.q?.zh).filter(Boolean));
+    const queue = items.map(item => {
+      const needsImg = ['m3', 'm4', 'm9'].includes(item.modId) && !item.svgBi;
+      if (mVariant || needsImg) {
+        const sub = item.subType || inferSubType(item);
+        const vq = makeUniqueQ(item.modId, seen, sub);
+        return { ...vq, uid: item.uid, isVar: true };
+      }
+      return {
+        modId: item.modId, q: item.q, svgBi: item.svgBi || null,
+        opts: item.opts, ansIdx: item.ansIdx, numAns: item.numAns ?? null, exp: item.exp,
+        uid: item.uid, isVar: false
+      };
+    });
+    revRun = {
+      queue, idx: 0, ans: false, ansRes: null, hint: false, kpVal: '',
+      cleared: 0, earned: 0, done: false
+    };
+    render();
+  }
+
+  function viewMistakes(app) {
+    const list = mFilter === 'all' ? state.mistakes : state.mistakes.filter(m => m.modId === mFilter);
+    const filterPills = [
+      `<button data-mf="all" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-extrabold ${mFilter === 'all' ? 'gold-btn' : 'sky-btn text-slate-200'}">${tx('allMods')} (${state.mistakes.length})</button>`,
+      ...MODS.map(m => {
+        const cnt = state.mistakes.filter(x => x.modId === m.id).length;
+        return `<button data-mf="${m.id}" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-extrabold ${mFilter === m.id ? 'gold-btn' : 'sky-btn text-slate-200'}">${m.code} (${cnt})</button>`;
+      })
+    ].join('');
+
+    const cards = list.map(item => {
+      const m = MODS.find(x => x.id === item.modId) || MODS[0];
+      const subKey = item.subType || inferSubType(item);
+      const subObj = subKey && SUB_NAMES[subKey] ? SUB_NAMES[subKey] : null;
+      const open = mOpen.has(item.uid);
+      const ansText = item.numAns || (item.opts && item.opts[item.ansIdx] ? bi(item.opts[item.ansIdx]) : '');
+      const svg = item.svgBi ? item.svgBi[state.lang] : '';
+      return `
+        <div class="p-4 rounded-2xl bg-slate-950/75 border border-slate-700/80">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-black" style="color:${m.c}">${m.code} · ${bi(m.topic)}</span>
+              ${subObj ? `<span class="px-2 py-0.5 rounded-lg bg-indigo-950/90 border border-indigo-400/35 text-[11px] font-bold text-indigo-200">${bi(subObj)}</span>` : ''}
+            </div>
+            <div class="flex items-center gap-2">
+              <button data-mexp="${item.uid}" class="sky-btn px-2.5 py-1 rounded-lg text-xs font-bold text-sky-200">${open ? tx('hideExp') : tx('showExp')}</button>
+              <button data-mone="${item.uid}" class="gold-btn px-3 py-1 rounded-lg text-xs font-black">${tx('retryOne')}</button>
+            </div>
+          </div>
+          <p class="text-sm sm:text-base font-bold text-white mb-2">${bi(item.q)}</p>
+          ${svg
+            ? `<div class="mist-svg mb-2 p-2.5 rounded-xl bg-slate-900/75 border border-slate-800">${svg}</div>`
+            : (['m3', 'm4', 'm9'].includes(item.modId)
+              ? `<div class="mb-2 px-3 py-1.5 rounded-xl bg-slate-900/75 border border-slate-800 text-xs font-bold text-sky-300">${state.lang === 'zh' ? '🖼️ 圖形題（跨裝置存檔已精簡圖片，點擊「單題重練」將自動生成新圖）' : '🖼️ Diagram Question (image omitted in compact save; click "Retry" to generate a new diagram)'}</div>`
+              : '')}
+          ${open ? `
+            <div class="mt-2 p-3 rounded-xl bg-emerald-950/45 border border-emerald-400/35 text-xs sm:text-sm text-emerald-100">
+              <div class="font-black text-emerald-300 mb-1">${tx('ansIs')}${escHtml(ansText)}</div>
+              <div><strong>${tx('exp')}：</strong>${bi(item.exp)}</div>
+            </div>` : ''}
+        </div>`;
+    }).join('');
+
+    app.innerHTML = `
+      <section class="card rounded-3xl p-4 sm:p-6">
+        <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-black text-amber-200">📦 ${tx('mTitle')}</h2>
+            <p class="text-xs sm:text-sm text-slate-300 mt-1">${tx('mSub')}</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="m-mode-var" class="px-3 py-2 rounded-xl text-xs font-extrabold ${mVariant ? 'gold-btn' : 'sky-btn text-slate-200'}">${tx('revVar')}</button>
+            <button id="m-mode-orig" class="px-3 py-2 rounded-xl text-xs font-extrabold ${!mVariant ? 'gold-btn' : 'sky-btn text-slate-200'}">${tx('revOrig')}</button>
+            ${list.length ? `<button id="m-start-all" class="gold-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-black">${tx('startRev')} (${Math.min(5, list.length)})</button>` : ''}
+          </div>
+        </div>
+        <div class="flex gap-2 overflow-x-auto no-sb pb-3 mb-3">${filterPills}</div>
+        ${list.length ? `<div class="space-y-3">${cards}</div>` : `
+          <div class="py-12 text-center rounded-2xl bg-slate-950/50 border border-slate-800">
+            <div class="text-4xl mb-2">✨</div>
+            <p class="text-sm sm:text-base font-bold text-emerald-200">${tx('mEmpty')}</p>
+          </div>`}
+      </section>`;
+
+    document.getElementById('m-mode-var').onclick = () => { SFX.click(); mVariant = true; render(); };
+    document.getElementById('m-mode-orig').onclick = () => { SFX.click(); mVariant = false; render(); };
+    const startAll = document.getElementById('m-start-all');
+    if (startAll) startAll.onclick = () => { SFX.click(); startRevenge(shuf(list).slice(0, 5)); };
+    app.querySelectorAll('[data-mf]').forEach(b => b.onclick = () => { SFX.click(); mFilter = b.dataset.mf; render(); });
+    app.querySelectorAll('[data-mexp]').forEach(b => b.onclick = () => {
+      SFX.click();
+      const id = b.dataset.mexp;
+      if (mOpen.has(id)) mOpen.delete(id); else mOpen.add(id);
+      render();
+    });
+    app.querySelectorAll('[data-mone]').forEach(b => b.onclick = () => {
+      SFX.click();
+      const found = state.mistakes.find(x => x.uid === b.dataset.mone);
+      if (found) startRevenge([found]);
+    });
+  }
+
+  function viewRevenge(app) {
+    const r = revRun;
+    if (!r) return;
+    if (r.done) {
+      const total = r.queue.length;
+      const title = r.cleared === total ? tx('revEndAll') : (r.cleared > 0 ? tx('revEndPart') : tx('revEndZero'));
+      app.innerHTML = `
+        <section class="card rounded-3xl p-6 max-w-lg mx-auto text-center">
+          <div class="text-5xl mb-2">${r.cleared > 0 ? '🏆' : '💪'}</div>
+          <h2 class="text-2xl font-black text-amber-200 mb-3">${title}</h2>
+          <div class="grid grid-cols-2 gap-3 p-4 rounded-2xl bg-slate-950/75 border border-amber-300/35 mb-5">
+            <div><div class="text-xs text-slate-400 font-bold">${tx('revCleared')}</div><div class="text-2xl font-black text-emerald-300">${r.cleared} / ${total}</div></div>
+            <div><div class="text-xs text-slate-400 font-bold">${tx('revEarn')}</div><div class="text-2xl font-black text-amber-300">+${r.earned}⭐</div></div>
+          </div>
+          <button id="rv-back" class="gold-btn px-6 py-3 rounded-2xl text-sm font-black">${tx('backMist')}</button>
+        </section>`;
+      document.getElementById('rv-back').onclick = () => { SFX.click(); revRun = null; render(); };
+      return;
+    }
+
+    const q = r.queue[r.idx];
+    const m = MODS.find(x => x.id === q.modId) || MODS[0];
+    const svg = q.svgBi ? q.svgBi[state.lang] : '';
+    const numAns = getNumAnswer(q), useKp = r.ans && r.ansRes ? r.ansRes.viaKp : Boolean(numAns && kpPref);
+
+    app.innerHTML = `
+      <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+        <button id="rv-exit" class="sky-btn px-4 py-2 rounded-xl text-sm font-bold text-slate-200">${tx('backMist')}</button>
+        <div class="flex items-center gap-2">
+          <span class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs font-black text-amber-200">${r.idx + 1} / ${r.queue.length}</span>
+          <button id="rv-sp" class="px-3.5 py-2 rounded-xl text-xs sm:text-sm font-extrabold ${spOpen ? 'gold-btn' : 'sky-btn text-amber-200'}">${tx('spBtn')}</button>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 ${spOpen ? 'lg:grid-cols-12' : ''} gap-4 items-stretch">
+        <div class="${spOpen ? 'lg:col-span-7' : 'max-w-3xl mx-auto w-full'} card rounded-3xl p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-700/60">
+            <div class="flex items-center gap-2">
+              <span class="px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-700 text-xs font-black" style="color:${m.c}">${m.code}</span>
+              <span class="px-2.5 py-1 rounded-xl bg-amber-400/15 border border-amber-300/35 text-xs font-black text-amber-200">${q.isVar ? tx('varTag') : tx('revOrig')}</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="rv-hint" ${r.hint || r.ans ? 'disabled' : ''} class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-amber-200 disabled:opacity-50">${r.hint ? tx('hintOn') : tx('hintBtn')}</button>
+              ${numAns && !r.ans ? `<button id="rv-kp" class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-sky-200">${kpPref ? tx('mcMode') : tx('kpOn')}</button>` : ''}
+            </div>
+          </div>
+          <p class="text-base sm:text-lg font-bold text-white mb-4">${bi(q.q)}</p>
+          ${svg ? `<div class="mb-4 p-3 rounded-2xl bg-slate-950/60 border border-slate-700/70">${svg}</div>` : ''}
+          ${r.hint ? `<div class="mb-4 p-3 rounded-2xl bg-amber-950/45 border border-amber-400/45 text-xs sm:text-sm text-amber-100"><strong>${tx('hintLabel')}</strong>${bi(getFirstStepHint(q))}</div>` : ''}
+          ${useKp ? keypadHTML(numAns.includes('...'), r.ans, r.ans && r.ansRes ? r.ansRes.userDisp : r.kpVal) : `
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+              ${q.opts.map((o, i) => {
+                let cls = 'sky-btn p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-white flex items-center gap-3';
+                if (r.ans && r.ansRes) {
+                  if (i === q.ansIdx) cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-emerald-100 bg-emerald-700/70 border-2 border-emerald-300 flex items-center gap-3';
+                  else if (i === r.ansRes.chIdx) cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-rose-100 bg-rose-800/70 border-2 border-rose-300 flex items-center gap-3';
+                  else cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-slate-400 bg-slate-900/40 border border-slate-800 flex items-center gap-3';
+                }
+                return `<button data-ro="${i}" ${r.ans ? 'disabled' : ''} class="${cls}"><span class="w-7 h-7 rounded-full bg-slate-900 border border-amber-300/40 text-amber-200 text-xs font-black flex items-center justify-center shrink-0">${'ABCD'[i]}</span><span>${bi(o)}</span></button>`;
+              }).join('')}
+            </div>`}
+          <div id="rv-fb" class="hidden rounded-2xl p-4 border mb-4 text-xs sm:text-sm"></div>
+          <div class="flex justify-end"><button id="rv-nx" class="hidden gold-btn px-6 py-3 rounded-2xl text-sm">${tx('next')}</button></div>
+        </div>
+        ${spOpen ? `<div id="rv-sp-box" class="lg:col-span-5">${spHTML()}</div>` : ''}
+      </div>`;
+
+    if (spOpen) spInst = new Scratchpad(document.getElementById('rv-sp-box'), bi(q.q), svg);
+    document.getElementById('rv-exit').onclick = () => { SFX.click(); revRun = null; render(); };
+    document.getElementById('rv-sp').onclick = () => { SFX.click(); spOpen = !spOpen; render(); };
+    const hBtn = document.getElementById('rv-hint');
+    if (hBtn) hBtn.onclick = () => {
+      if (r.hint || r.ans) return;
+      if (state.stars < 5) { SFX.wrong(); toast(tx('noStar'), true); return; }
+      state.stars -= 5; r.hint = true; SFX.click(); save(); render();
+    };
+    const kpBtn = document.getElementById('rv-kp');
+    if (kpBtn) kpBtn.onclick = () => { SFX.click(); kpPref = !kpPref; r.kpVal = ''; render(); };
+
+    const fb = document.getElementById('rv-fb'), nx = document.getElementById('rv-nx');
+    function renderRevFb(res) {
+      if (res.ok) {
+        fb.className = 'rounded-2xl p-4 border mb-4 text-xs sm:text-sm bg-emerald-950/60 border-emerald-400/50 text-emerald-100';
+        fb.innerHTML = `<div class="font-black text-sm mb-1">✅ ${tx('right')} +${res.earn}⭐ (${tx('revBonus')})</div><div><strong>${tx('exp')}：</strong>${bi(q.exp)}</div>`;
+      } else {
+        const extra = res.viaKp ? `<div class="mb-1 text-amber-200">${tx('yourAns')}<strong>${escHtml(res.userDisp)}</strong> · ${tx('ansIs')}<strong>${escHtml(numAns)}</strong></div>` : '';
+        fb.className = 'rounded-2xl p-4 border mb-4 text-xs sm:text-sm bg-rose-950/60 border-rose-400/50 text-rose-100';
+        fb.innerHTML = `<div class="font-black text-sm mb-1">💫 ${tx('wrong')}</div>${extra}<div><strong>${tx('exp')}：</strong>${bi(q.exp)}</div>`;
+      }
+      fb.classList.remove('hidden'); nx.classList.remove('hidden');
+    }
+
+    if (r.ans && r.ansRes) renderRevFb(r.ansRes);
+
+    function finishRev(ok, viaKp, userDisp = '', chIdx = -1) {
+      r.ans = true;
+      state.totA++; state.st[m.id].t++;
+      if (ok) {
+        state.totC++; state.st[m.id].c++; state.streak++;
+        state.bestStreak = Math.max(state.bestStreak || 0, state.streak);
+        removeMistakeByUid(q.uid);
+        state.revCleared = (state.revCleared || 0) + 1;
+        const earn = 25 + (viaKp ? 5 : 0);
+        state.stars += earn;
+        r.cleared++; r.earned += earn;
+        SFX.correct(state.streak);
+        r.ansRes = { ok: true, viaKp, userDisp, chIdx, earn };
+      } else {
+        state.streak = 0; SFX.wrong();
+        r.ansRes = { ok: false, viaKp, userDisp, chIdx, earn: 0 };
+      }
+      renderRevFb(r.ansRes);
+      if (viaKp) {
+        const kpWrap = document.getElementById('kp-wrap');
+        if (kpWrap) kpWrap.outerHTML = keypadHTML(numAns.includes('...'), true, userDisp);
+      }
+      checkBadges(toast); save(); updateHUD();
+    }
+
+    if (useKp) {
+      const disp = document.getElementById('kp-disp');
+      const syncKp = () => { if (disp) disp.textContent = r.kpVal || '_'; };
+      syncKp();
+      bindKeypad(k => {
+        if (r.ans) return;
+        SFX.click(); r.kpVal = applyKpKey(r.kpVal, k, numAns.includes('...')); syncKp();
+      }, () => {
+        if (r.ans) return;
+        const res = parseMathInput(r.kpVal, numAns);
+        if (res.err) { SFX.wrong(); toast(tx(res.err), true); return; }
+        finishRev(res.val === normMathStr(numAns), true, res.val);
+      });
+    } else {
+      const btns = app.querySelectorAll('[data-ro]');
+      btns.forEach(b => b.onclick = () => {
+        if (r.ans) return;
+        const ch = +b.dataset.ro, ok = ch === q.ansIdx;
+        btns.forEach(x => {
+          const i = +x.dataset.ro; x.disabled = true;
+          if (i === q.ansIdx) x.className = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-emerald-100 bg-emerald-700/70 border-2 border-emerald-300 flex items-center gap-3';
+          else if (i === ch) x.className = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-rose-100 bg-rose-800/70 border-2 border-rose-300 flex items-center gap-3';
+          else x.className = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-slate-400 bg-slate-900/40 border border-slate-800 flex items-center gap-3';
+        });
+        finishRev(ok, false, '', ch);
+      });
+    }
+
+    nx.onclick = () => {
+      SFX.click();
+      scrollTopMobile();
+      if (r.idx + 1 >= r.queue.length) { r.done = true; if (r.cleared > 0) { SFX.win(); spawnStarShower(20); } render(); return; }
+      onSpNextQ();
+      r.idx++; r.ans = false; r.ansRes = null; r.hint = false; r.kpVal = ''; render();
+    };
+  }
+
+  /* -------------------------------------------------------------------------
+   * TAB 3: LEADER QUESTS
+   * ------------------------------------------------------------------------- */
+  function viewQuests(app) {
+    const avail = Math.max(0, Math.floor(state.totC / 5) - state.dailyCnt);
+    const mod5 = state.totC % 5;
+    const rows = QUESTS.map(q => {
+      const done = state.claimedQ.includes(q.id), cur = Math.min(q.tgt, q.fn(state)), pct = Math.round((cur / q.tgt) * 100);
+      return `
+        <div class="p-4 rounded-2xl bg-slate-950/75 border ${done ? 'border-emerald-400/35' : 'border-slate-700/80'} flex flex-wrap items-center justify-between gap-3">
+          <div class="flex-1 min-w-[200px]">
+            <div class="flex items-center gap-2 mb-1">
+              <h3 class="text-sm sm:text-base font-black text-white">${bi(q.n)}</h3>
+              <span class="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 text-xs font-black">+${q.rw}⭐</span>
+            </div>
+            <p class="text-xs text-slate-300 mb-2">${bi(q.d)}</p>
+            <div class="flex items-center gap-2">
+              <div class="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-amber-400" style="width:${pct}%"></div></div>
+              <span class="text-xs font-black text-slate-300">${cur}/${q.tgt}</span>
+            </div>
+          </div>
+          <div>
+            ${done
+              ? `<span class="px-4 py-2 rounded-xl bg-emerald-950/70 border border-emerald-400/40 text-xs font-black text-emerald-300">✅ ${tx('claimed')}</span>`
+              : cur >= q.tgt
+                ? `<button data-qcl="${q.id}" class="gold-btn px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black">${tx('claim')} +${q.rw}⭐</button>`
+                : `<span class="px-4 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-bold text-slate-400">${tx('prog')}</span>`}
+          </div>
+        </div>`;
+    }).join('');
+
+    app.innerHTML = `
+      <section class="card rounded-3xl p-4 sm:p-6">
+        <h2 class="text-xl sm:text-2xl font-black text-amber-200">📜 ${tx('qTitle')}</h2>
+        <p class="text-xs sm:text-sm text-slate-300 mt-1 mb-5">${tx('qSub')}</p>
+        <div class="p-4 rounded-2xl bg-gradient-to-r from-amber-500/20 to-indigo-900/50 border border-amber-300/50 mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base font-black text-amber-200">${tx('dailyT')}</h3>
+            <p class="text-xs text-slate-200 mt-0.5">${tx('dailyD')} · ${tx('claimedCnt')}: <strong>${state.dailyCnt}</strong> (${avail ? `${avail}×` : `${mod5}/5`})</p>
+          </div>
+          <button id="q-daily" ${avail <= 0 ? 'disabled' : ''} class="gold-btn px-5 py-2.5 rounded-xl text-xs sm:text-sm font-black">${avail > 0 ? `${tx('claim')} +${avail * 80}⭐` : `${mod5}/5`}</button>
+        </div>
+        <div class="space-y-3">${rows}</div>
+      </section>`;
+
+    document.getElementById('q-daily').onclick = () => {
+      const n = Math.max(0, Math.floor(state.totC / 5) - state.dailyCnt);
+      if (n <= 0) return;
+      state.dailyCnt += n; state.stars += n * 80;
+      SFX.buy(); spawnStarShower(22); toast(`+${n * 80}⭐!`); save(); render();
+    };
+    app.querySelectorAll('[data-qcl]').forEach(b => b.onclick = () => {
+      const q = QUESTS.find(x => x.id === b.dataset.qcl);
+      if (!q || state.claimedQ.includes(q.id) || q.fn(state) < q.tgt) return;
+      state.claimedQ.push(q.id); state.stars += q.rw;
+      SFX.buy(); spawnStarShower(22); toast(`+${q.rw}⭐!`); save(); render();
+    });
+  }
+
+  /* -------------------------------------------------------------------------
+   * TAB 4: WING SING ARMORY (GEAR SHOP & DRESS-UP STAGE)
+   * ------------------------------------------------------------------------- */
+  function viewShop(app) {
+    const s = getStats();
+    const totOwned = (state.own.weapon.length - 1) + (state.own.cape.length - 1) + (state.own.pet.length - 1);
+    const items = GEAR[shopCat];
+    const maxOwnedTier = Math.max(...state.own[shopCat]);
+
+    const cards = items.map(it => {
+      const owned = state.own[shopCat].includes(it.t);
+      const eqd = state.eq[shopCat] === it.t;
+      const canForge = !owned && it.t === maxOwnedTier + 1;
+      const locked = !owned && !canForge;
+      return `
+        <div class="p-4 rounded-2xl bg-slate-950/75 border ${eqd ? 'border-amber-300 shadow-lg' : owned ? 'border-emerald-400/35' : 'border-slate-700/80'} flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-700 text-[11px] font-black text-amber-200">${it.t === 0 ? tx('starter') : `Tier ${it.t}`}</span>
+              ${!owned ? `<span class="text-xs font-black text-amber-300">⭐ ${it.p}</span>` : ''}
+            </div>
+            <h3 class="text-sm sm:text-base font-black text-white mb-2">${bi(it.n)}</h3>
+            <div class="flex flex-wrap gap-1.5 text-[11px] font-bold mb-3">
+              ${it.atk ? `<span class="px-2 py-0.5 rounded bg-rose-950/70 text-rose-200">⚔️ +${it.atk}</span>` : ''}
+              ${it.hp ? `<span class="px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-200">❤️ +${it.hp}</span>` : ''}
+              ${it.def ? `<span class="px-2 py-0.5 rounded bg-sky-950/70 text-sky-200">🛡️ +${it.def}</span>` : ''}
+              ${!it.atk && !it.hp && !it.def ? `<span class="text-slate-400">Base</span>` : ''}
+            </div>
+          </div>
+          <div>
+            ${eqd
+              ? `<button disabled class="w-full py-2 rounded-xl bg-amber-400/20 border border-amber-300/50 text-xs font-black text-amber-200">👑 ${tx('eqd')}</button>`
+              : owned
+                ? `<button data-geq="${it.t}" class="sky-btn w-full py-2 rounded-xl text-xs font-extrabold text-sky-200">${tx('eq')}</button>`
+                : canForge
+                  ? `<button data-gbuy="${it.t}" class="gold-btn w-full py-2 rounded-xl text-xs font-black">🔨 ${tx('buy')} (${it.p}⭐)</button>`
+                  : `<button disabled class="w-full py-2 rounded-xl bg-slate-900 border border-slate-800 text-xs font-bold text-slate-500">${tx('needPrevGear')} Tier ${it.t - 1}</button>`}
+          </div>
+        </div>`;
+    }).join('');
+
+    app.innerHTML = `
+      <section class="card rounded-3xl p-4 sm:p-6">
+        <div class="flex flex-wrap items-end justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-black text-amber-200">🛡️ ${tx('sTitle')}</h2>
+            <p class="text-xs sm:text-sm text-slate-300 mt-1">${tx('sSub')}</p>
+          </div>
+          <span class="px-3 py-1.5 rounded-xl bg-slate-900 border border-amber-300/35 text-xs font-black text-amber-200">${tx('gearProg')}: ${totOwned}/27</span>
+        </div>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div class="lg:col-span-4 p-5 rounded-3xl bg-slate-950/80 border border-amber-300/35 text-center relative">
+            <h3 class="text-sm font-black text-amber-200 mb-2">${tx('stage')}</h3>
+            <div class="relative py-2">
+              ${shopSpark ? `<div class="sparkle-burst absolute inset-0 flex items-center justify-center text-5xl">✨</div>` : ''}
+              ${renderPrinceSVG(state.eq, 165, state.eq.cape >= 7)}
+            </div>
+            <div class="mt-2 px-3 py-2 rounded-2xl bg-indigo-950/80 border border-indigo-400/30 text-xs font-black text-violet-200 mb-3">
+              ⚡ ${tx('pwr')}: ${s.power} (⚔️${s.tot.atk} ❤️${s.tot.hp} 🛡️${s.tot.def})
+            </div>
+            <button id="sh-best" class="gold-btn w-full py-2.5 rounded-xl text-xs font-black">${tx('equipBest')}</button>
+          </div>
+          <div class="lg:col-span-8">
+            <div class="flex gap-2 mb-4">
+              ${['weapon', 'cape', 'pet'].map(cat => `<button data-scat="${cat}" class="flex-1 py-2.5 rounded-2xl text-xs sm:text-sm font-black ${shopCat === cat ? 'gold-btn' : 'sky-btn text-slate-200'}">${L[state.lang].cats[cat]}</button>`).join('')}
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">${cards}</div>
+          </div>
+        </div>
+      </section>`;
+
+    shopSpark = false;
+    document.getElementById('sh-best').onclick = () => {
+      SFX.buy();
+      ['weapon', 'cape', 'pet'].forEach(cat => { state.eq[cat] = Math.max(...state.own[cat]); });
+      shopSpark = true; save(); toast(tx('equipBestOk')); render();
+    };
+    app.querySelectorAll('[data-scat]').forEach(b => b.onclick = () => { SFX.click(); shopCat = b.dataset.scat; render(); });
+    app.querySelectorAll('[data-geq]').forEach(b => b.onclick = () => {
+      const t = +b.dataset.geq;
+      if (!state.own[shopCat].includes(t)) return;
+      state.eq[shopCat] = t; shopSpark = true; SFX.click(); save(); render();
+    });
+    app.querySelectorAll('[data-gbuy]').forEach(b => b.onclick = () => {
+      const t = +b.dataset.gbuy, it = GEAR[shopCat][t];
+      if (!it || state.own[shopCat].includes(t)) return;
+      if (state.stars < it.p) { SFX.wrong(); toast(tx('noStar'), true); return; }
+      state.stars -= it.p; state.own[shopCat].push(t); state.eq[shopCat] = t;
+      shopSpark = true; SFX.buy(); checkBadges(toast); save(); render();
+    });
+  }
+
+  /* -------------------------------------------------------------------------
+   * TAB 5: SHADOW TRIALS (10 BOSSES & TURN/TIMER COMBAT)
+   * ------------------------------------------------------------------------- */
+  function startBossBattle(boss) {
+    clearSpMem();
+    stopTimer();
+    const s = getStats();
+    const seen = new Set();
+    const q = makeUniqueQ(pick(boss.mods), seen);
+    bossRun = {
+      boss, seen, q, ans: false, ansRes: null, hintUsed: false, elim: [],
+      pHp: s.tot.hp, pMax: s.tot.hp, bHp: boss.hp, bMax: boss.hp,
+      chg: 0, ult: 0, paused: false, over: false, win: false,
+      animP: '', animB: '', popP: '', popB: '', animSeq: 0
+    };
+    bossKpVal = '';
+    bossTimer = setInterval(() => {
+      if (!bossRun || bossRun.over || bossRun.ans || bossRun.paused || tab !== 'boss') return;
+      const enraged = bossRun.bHp <= bossRun.bMax * 0.35;
+      const step = (100 / (bossRun.boss.chgSec * 10)) * (enraged ? 1.25 : 1);
+      bossRun.chg = Math.min(100, bossRun.chg + step);
+      const bar = document.getElementById('bf-chg-bar');
+      if (bar) bar.style.width = `${bossRun.chg.toFixed(1)}%`;
+      const secEl = document.getElementById('bf-chg-sec');
+      if (secEl) {
+        const remSec = Math.max(0, ((100 - bossRun.chg) / 100) * (bossRun.boss.chgSec / (enraged ? 1.25 : 1)));
+        secEl.textContent = `${remSec.toFixed(1)}s`;
+      }
+      if (bossRun.chg >= 100) {
+        bossRun.chg = 0;
+        if (bar) bar.style.width = '0%';
+        const st = getStats();
+        const rawDmg = bossRun.boss.atk * (enraged ? 1.25 : 1);
+        const dmg = Math.max(6, Math.round(rawDmg - st.tot.def * 0.45));
+        bossRun.pHp = Math.max(0, bossRun.pHp - dmg);
+        SFX.bossHit();
+        const pCard = document.getElementById('bf-p-card');
+        if (pCard) {
+          pCard.classList.remove('anim-hit');
+          void pCard.offsetWidth;
+          pCard.classList.add('anim-hit');
+          const pop = document.createElement('div');
+          pop.className = 'dmg-pop text-rose-400 text-lg';
+          pop.textContent = `${tx('bossPop')} -${dmg}`;
+          pCard.appendChild(pop);
+          setTimeout(() => pop.remove(), 860);
+        }
+        const pHpTxt = document.getElementById('bf-php-txt');
+        if (pHpTxt) pHpTxt.textContent = `${bossRun.pHp}/${bossRun.pMax}`;
+        const pHpBar = document.getElementById('bf-php-bar');
+        if (pHpBar) pHpBar.style.width = `${Math.round((bossRun.pHp / bossRun.pMax) * 100)}%`;
+
+        if (bossRun.pHp <= 0) {
+          bossRun.over = true; bossRun.win = false; stopTimer(); render();
+        }
+      }
+    }, 100);
+    render();
+  }
+
+  function viewBossList(app) {
+    const s = getStats();
+    const cards = BOSSES.map(b => {
+      const cleared = state.bosses.includes(b.id);
+      const prevOk = b.id === 1 || state.bosses.includes(b.id - 1);
+      const passedCnt = b.mods.filter(mid => (state.st[mid]?.c || 0) >= b.reqC).length;
+      const prereqOk = passedCnt === b.mods.length;
+      const weakMod = b.mods.find(mid => (state.st[mid]?.c || 0) < b.reqC);
+      const weakObj = weakMod ? MODS.find(m => m.id === weakMod) : null;
+      const powerOk = s.power >= b.rec;
+
+      return `
+        <div class="p-4 rounded-3xl bg-slate-950/75 border ${cleared ? 'border-emerald-400/40' : prevOk && prereqOk ? 'border-amber-300/40' : 'border-slate-800'} flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <span class="px-2.5 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-xs font-black" style="color:${b.c}">Boss #${b.id}</span>
+              <span class="text-xs font-black ${powerOk ? 'text-emerald-300' : 'text-amber-300'}">${tx('rec')}: ${b.rec} (${powerOk ? tx('ready') : tx('warn')})</span>
+            </div>
+            <div class="my-1">${bossSVG(b.id, b.c, 92)}</div>
+            <h3 class="text-base font-black text-white text-center">${bi(b.n)}</h3>
+            <p class="text-xs text-slate-300 text-center mb-2">${bi(b.sub)}</p>
+            <div class="text-center text-[11px] font-bold text-slate-400 mb-3">
+              ${tx('prereqPre')}${b.reqC}${tx('prereqSuf')} · ${tx('passedMods')}: <span class="${prereqOk ? 'text-emerald-300' : 'text-amber-300'} font-black">${passedCnt}/${b.mods.length}</span>
+            </div>
+          </div>
+          <div>
+            ${!prevOk
+              ? `<button disabled class="w-full py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-bold text-slate-500">${tx('locked')}</button>`
+              : !prereqOk && weakObj
+                ? `<button data-btrain="${weakObj.id}|${b.reqC}" class="sky-btn w-full py-2.5 rounded-xl text-xs font-extrabold text-amber-200">${tx('goTrain')} ${weakObj.code} (${tx('needMore')} ${b.reqC - (state.st[weakObj.id]?.c || 0)} ${tx('qUnit')})</button>`
+                : `<button data-bfight="${b.id}" class="${cleared ? 'sky-btn text-emerald-200' : 'gold-btn'} w-full py-2.5 rounded-xl text-xs sm:text-sm font-black">${cleared ? `${tx('def')} · ${tx('refight')}` : `${tx('fight')} (+${b.rw}⭐)`}</button>`}
+          </div>
+        </div>`;
+    }).join('');
+
+    app.innerHTML = `
+      <section class="card rounded-3xl p-4 sm:p-6">
+        <div class="flex flex-wrap items-end justify-between gap-2 mb-4">
+          <div>
+            <h2 class="text-xl sm:text-2xl font-black text-amber-200">⚔️ ${tx('bTitle')}</h2>
+            <p class="text-xs sm:text-sm text-slate-300 mt-1">${tx('bSub')}</p>
+          </div>
+          <span class="px-3 py-1.5 rounded-xl bg-indigo-950 border border-amber-300/35 text-xs font-black text-amber-200">⚡ ${tx('yours')}: ${s.power}</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">${cards}</div>
+      </section>`;
+
+    app.querySelectorAll('[data-btrain]').forEach(b => b.onclick = () => {
+      const [mid, req] = b.dataset.btrain.split('|');
+      SFX.click(); startIsland(mid); toast(`${tx('trainToastPre')}${req}${tx('trainToastSuf')}`);
+    });
+    app.querySelectorAll('[data-bfight]').forEach(b => b.onclick = () => {
+      const boss = BOSSES.find(x => x.id === +b.dataset.bfight);
+      if (boss) { SFX.click(); startBossBattle(boss); }
+    });
+  }
+
+  function viewBossFight(app) {
+    const r = bossRun;
+    if (!r) return;
+    if (r.over) {
+      const b = r.boss;
+      app.innerHTML = `
+        <section class="card rounded-3xl p-6 max-w-lg mx-auto text-center">
+          <div class="text-5xl mb-2">${r.win ? '👑' : '💫'}</div>
+          <h2 class="text-2xl font-black ${r.win ? 'text-amber-200' : 'text-rose-200'} mb-1">${r.win ? tx('winT') : tx('loseT')}</h2>
+          <p class="text-xs sm:text-sm text-slate-300 mb-4">${r.win ? tx('winS') : tx('loseS')}</p>
+          ${r.win ? `<div class="inline-block px-5 py-2 rounded-2xl bg-amber-400/20 border border-amber-300/50 text-lg font-black text-amber-200 mb-5">${tx('reward')}: +${b.rw}⭐</div>` : ''}
+          <div class="flex justify-center gap-3">
+            <button id="bf-back" class="sky-btn px-5 py-2.5 rounded-2xl text-sm font-bold text-slate-200">${tx('backBoss')}</button>
+            ${!r.win ? `<button id="bf-retry" class="gold-btn px-5 py-2.5 rounded-2xl text-sm font-black">${tx('refight')}</button>` : ''}
+          </div>
+        </section>`;
+      document.getElementById('bf-back').onclick = () => { SFX.click(); bossRun = null; render(); };
+      const retry = document.getElementById('bf-retry');
+      if (retry) retry.onclick = () => { SFX.click(); startBossBattle(b); };
+      return;
+    }
+
+    const b = r.boss, q = r.q, svg = q.svgBi ? q.svgBi[state.lang] : '';
+    const numAns = getNumAnswer(q), useKp = r.ans && r.ansRes ? r.ansRes.viaKp : Boolean(numAns && bossKp);
+    const enraged = r.bHp <= r.bMax * 0.35;
+    const remSec = Math.max(0, ((100 - r.chg) / 100) * (b.chgSec / (enraged ? 1.25 : 1)));
+
+    app.innerHTML = `
+      <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+        <button id="bf-exit" class="sky-btn px-4 py-2 rounded-xl text-sm font-bold text-slate-200">${tx('backBoss')}</button>
+        <div class="flex items-center gap-2">
+          <button id="bf-hint" ${r.hintUsed || r.ans ? 'disabled' : ''} class="sky-btn px-3.5 py-2 rounded-xl text-xs font-extrabold text-amber-200 disabled:opacity-45">${tx('hint')}</button>
+          <button id="bf-ult" ${r.ult < 100 || r.ans ? 'disabled' : ''} class="${r.ult >= 100 ? 'gold-btn animate-pulse' : 'sky-btn text-slate-400'} px-3.5 py-2 rounded-xl text-xs font-black">${tx('ult')} (${r.ult}%)</button>
+          <button id="bf-sp" class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${spOpen ? 'gold-btn' : 'sky-btn text-amber-200'}">${tx('spBtn')}</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+        <div id="bf-p-card" class="card rounded-2xl p-3.5 relative ${r.animP}">
+          ${r.popP ? `<div class="dmg-pop text-emerald-300 text-lg">${r.popP}</div>` : ''}
+          <div class="flex items-center gap-3">
+            <div class="w-16 h-16 shrink-0">${renderPrinceSVG(state.eq, 64, r.ult >= 100)}</div>
+            <div class="flex-1 min-w-0">
+              <div class="flex justify-between text-xs font-black mb-1"><span class="text-amber-200">${escHtml(state.stu.name || 'TWSPS Leader')}</span><span id="bf-php-txt" class="text-emerald-300">${r.pHp}/${r.pMax}</span></div>
+              <div class="h-2.5 rounded-full bg-slate-800 overflow-hidden mb-1.5"><div id="bf-php-bar" class="h-full bg-emerald-400 transition-all" style="width:${Math.round((r.pHp / r.pMax) * 100)}%"></div></div>
+              <div class="text-[11px] font-bold text-violet-200">🌟 ${tx('ult')}: ${r.ult}%</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="bf-b-card" class="card rounded-2xl p-3.5 relative ${r.animB}">
+          ${r.popB ? `<div class="dmg-pop text-amber-300 text-lg">${r.popB}</div>` : ''}
+          <div class="flex items-center gap-3">
+            <div class="w-16 h-16 shrink-0">${bossSVG(b.id, b.c, 64)}</div>
+            <div class="flex-1 min-w-0">
+              <div class="flex justify-between text-xs font-black mb-1"><span class="text-rose-200 truncate">${bi(b.n)} ${enraged ? tx('enraged') : ''}</span><span class="text-rose-300">${r.bHp}/${r.bMax}</span></div>
+              <div class="h-2.5 rounded-full bg-slate-800 overflow-hidden mb-1.5"><div class="h-full bg-rose-500 transition-all" style="width:${Math.round((r.bHp / r.bMax) * 100)}%"></div></div>
+              <div class="flex items-center gap-2 text-[11px] font-bold text-amber-200">
+                <span>⏱️ ${tx('charge')}: <span id="bf-chg-sec">${r.paused ? tx('pausedTag') : `${remSec.toFixed(1)}s`}</span></span>
+                <div class="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden"><div id="bf-chg-bar" class="h-full bg-amber-400" style="width:${r.chg.toFixed(1)}%"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 ${spOpen ? 'lg:grid-cols-12' : ''} gap-4 items-stretch">
+        <div class="${spOpen ? 'lg:col-span-7' : 'max-w-3xl mx-auto w-full'} card rounded-3xl p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-slate-700/60">
+            <span class="text-xs font-black text-amber-200">${useKp ? tx('bossKpOn') : ''}</span>
+            ${numAns && !r.ans ? `<button id="bf-kp" class="sky-btn px-3 py-1.5 rounded-xl text-xs font-extrabold text-sky-200">${bossKp ? tx('mcMode') : tx('kpOn')}</button>` : ''}
+          </div>
+          <p class="text-base sm:text-lg font-bold text-white mb-4">${bi(q.q)}</p>
+          ${svg ? `<div class="mb-4 p-3 rounded-2xl bg-slate-950/60 border border-slate-700/70">${svg}</div>` : ''}
+          ${r.hintUsed ? `<div class="mb-4 p-3 rounded-2xl bg-amber-950/45 border border-amber-400/45 text-xs sm:text-sm text-amber-100"><strong>${tx('hintLabel')}</strong>${bi(getFirstStepHint(q))}</div>` : ''}
+          ${useKp ? keypadHTML(numAns.includes('...'), r.ans, r.ans && r.ansRes ? r.ansRes.userDisp : bossKpVal) : `
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+              ${q.opts.map((o, i) => {
+                const elim = r.elim.includes(i);
+                let cls = `sky-btn p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base ${elim ? 'opacity-25 line-through text-slate-500' : 'text-white'} flex items-center gap-3`;
+                if (r.ans && r.ansRes) {
+                  if (i === q.ansIdx) cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-emerald-100 bg-emerald-700/70 border-2 border-emerald-300 flex items-center gap-3';
+                  else if (i === r.ansRes.chIdx) cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-rose-100 bg-rose-800/70 border-2 border-rose-300 flex items-center gap-3';
+                  else cls = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-slate-400 bg-slate-900/40 border border-slate-800 flex items-center gap-3';
+                }
+                return `<button data-bo="${i}" ${elim || r.ans ? 'disabled' : ''} class="${cls}"><span class="w-7 h-7 rounded-full bg-slate-900 border border-amber-300/40 text-amber-200 text-xs font-black flex items-center justify-center shrink-0">${'ABCD'[i]}</span><span>${bi(o)}</span></button>`;
+              }).join('')}
+            </div>`}
+          <div id="bf-fb" class="hidden rounded-2xl p-4 border mb-4 text-xs sm:text-sm"></div>
+          <div class="flex justify-end"><button id="bf-nx" class="hidden gold-btn px-6 py-3 rounded-2xl text-sm">${tx('next')}</button></div>
+        </div>
+        ${spOpen ? `<div id="bf-sp-box" class="lg:col-span-5">${spHTML()}</div>` : ''}
+      </div>`;
+
+    if (spOpen) spInst = new Scratchpad(document.getElementById('bf-sp-box'), bi(q.q), svg);
+    document.getElementById('bf-exit').onclick = () => { SFX.click(); stopTimer(); bossRun = null; render(); };
+    document.getElementById('bf-sp').onclick = () => { SFX.click(); spOpen = !spOpen; render(); };
+    const kpBtn = document.getElementById('bf-kp');
+    if (kpBtn) kpBtn.onclick = () => { SFX.click(); bossKp = !bossKp; bossKpVal = ''; render(); };
+
+    document.getElementById('bf-hint').onclick = () => {
+      if (r.hintUsed || r.ans) return;
+      r.hintUsed = true; r.paused = true;
+      const wrongIdxs = [0, 1, 2, 3].filter(i => i !== q.ansIdx);
+      r.elim = shuf(wrongIdxs).slice(0, 2);
+      SFX.click();
+      toast(useKp ? tx('hintKpMsg') : tx('hintMsg'));
+      render();
+    };
+
+    document.getElementById('bf-ult').onclick = () => {
+      if (r.ult < 100 || r.ans) return;
+      const s = getStats();
+      const dmg = Math.round(s.tot.atk * 2.5);
+      const heal = Math.round(r.pMax * 0.25);
+      r.ult = 0; r.chg = 0;
+      r.bHp = Math.max(0, r.bHp - dmg);
+      r.pHp = Math.min(r.pMax, r.pHp + heal);
+      r.animP = 'anim-lunge-r'; r.animB = 'anim-hit';
+      r.popB = `${tx('ultPop')} -${dmg}`; r.popP = `+${heal}❤️`;
+      SFX.ult();
+      const seqU = ++r.animSeq; setTimeout(() => { if (bossRun && bossRun.animSeq === seqU) { bossRun.animP = ''; bossRun.animB = ''; bossRun.popP = ''; bossRun.popB = ''; } }, 850);
+      if (r.bHp <= 0) {
+        r.over = true; r.win = true; stopTimer();
+        if (!state.bosses.includes(b.id)) state.bosses.push(b.id);
+        state.stars += b.rw; SFX.win(); spawnStarShower(32); checkBadges(toast); save();
+      }
+      render();
+    };
+
+    const fb = document.getElementById('bf-fb'), nx = document.getElementById('bf-nx');
+    function renderBossFb(res) {
+      if (res.ok) {
+        fb.className = 'rounded-2xl p-4 border mb-4 text-xs sm:text-sm bg-emerald-950/60 border-emerald-400/50 text-emerald-100';
+        fb.innerHTML = `<div class="font-black text-sm mb-1">⚔️ ${tx('right')} (-${res.dmg} HP)</div><div><strong>${tx('exp')}：</strong>${bi(q.exp)}</div>`;
+      } else {
+        const extra = res.viaKp ? `<div class="mb-1 text-amber-200">${tx('yourAns')}<strong>${escHtml(res.userDisp)}</strong> · ${tx('ansIs')}<strong>${escHtml(numAns)}</strong></div>` : '';
+        fb.className = 'rounded-2xl p-4 border mb-4 text-xs sm:text-sm bg-rose-950/60 border-rose-400/50 text-rose-100';
+        fb.innerHTML = `<div class="font-black text-sm mb-1">💫 ${tx('wrong')} (-${res.dmg} HP)</div>${extra}<div><strong>${tx('exp')}：</strong>${bi(q.exp)}</div>`;
+      }
+      fb.classList.remove('hidden'); nx.classList.remove('hidden');
+    }
+
+    if (r.ans && r.ansRes) renderBossFb(r.ansRes);
+
+    function finishBossQ(ok, viaKp, userDisp = '', chIdx = -1) {
+      r.ans = true; r.paused = true;
+      const m = MODS.find(x => x.id === q.modId) || MODS[0];
+      state.totA++; state.st[m.id].t++;
+      if (ok) {
+        state.totC++; state.st[m.id].c++; state.streak++;
+        state.bestStreak = Math.max(state.bestStreak || 0, state.streak);
+        const s = getStats();
+        const isCrit = Math.random() < 0.25;
+        const dmg = Math.round(s.tot.atk * (viaKp ? 1.25 : 1) * (isCrit ? 1.5 : 1));
+        r.bHp = Math.max(0, r.bHp - dmg);
+        r.ult = Math.min(100, r.ult + 35);
+        r.animP = 'anim-lunge-r'; r.animB = 'anim-hit';
+        r.popB = `${isCrit ? tx('crit') : (viaKp ? tx('bossKpBoost') : '')} -${dmg}`;
+        isCrit ? SFX.crit() : SFX.atk();
+        const seqW = ++r.animSeq; setTimeout(() => { if (bossRun && bossRun.animSeq === seqW) { bossRun.animP = ''; bossRun.animB = ''; bossRun.popB = ''; } }, 850);
+        if (r.bHp <= 0) {
+          r.over = true; r.win = true; stopTimer();
+          if (!state.bosses.includes(b.id)) state.bosses.push(b.id);
+          state.stars += b.rw; SFX.win(); spawnStarShower(32); checkBadges(toast); save(); render(); return;
+        }
+        r.ansRes = { ok: true, viaKp, userDisp, chIdx, dmg };
+      } else {
+        state.streak = 0; recordMistake(q);
+        const s = getStats();
+        const dmg = Math.max(6, Math.round(b.atk * 0.75 - s.tot.def * 0.4));
+        r.pHp = Math.max(0, r.pHp - dmg);
+        r.animB = 'anim-lunge-l'; r.animP = 'anim-hit';
+        r.popP = `-${dmg}`;
+        SFX.bossHit();
+        const seqL = ++r.animSeq; setTimeout(() => { if (bossRun && bossRun.animSeq === seqL) { bossRun.animB = ''; bossRun.animP = ''; bossRun.popP = ''; } }, 850);
+        if (r.pHp <= 0) {
+          r.over = true; r.win = false; stopTimer(); checkBadges(toast); save(); render(); return;
+        }
+        r.ansRes = { ok: false, viaKp, userDisp, chIdx, dmg };
+      }
+      checkBadges(toast); save(); render();
+    }
+
+    if (useKp) {
+      const disp = document.getElementById('kp-disp');
+      const syncKp = () => { if (disp) disp.textContent = bossKpVal || '_'; };
+      syncKp();
+      bindKeypad(k => {
+        if (r.ans) return;
+        SFX.click(); bossKpVal = applyKpKey(bossKpVal, k, numAns.includes('...')); syncKp();
+      }, () => {
+        if (r.ans) return;
+        const res = parseMathInput(bossKpVal, numAns);
+        if (res.err) { SFX.wrong(); toast(tx(res.err), true); return; }
+        finishBossQ(res.val === normMathStr(numAns), true, res.val);
+      });
+    } else {
+      const btns = app.querySelectorAll('[data-bo]');
+      btns.forEach(btn => btn.onclick = () => {
+        if (r.ans) return;
+        const ch = +btn.dataset.bo, ok = ch === q.ansIdx;
+        btns.forEach(x => {
+          const i = +x.dataset.bo; x.disabled = true;
+          if (i === q.ansIdx) x.className = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-emerald-100 bg-emerald-700/70 border-2 border-emerald-300 flex items-center gap-3';
+          else if (i === ch) x.className = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-rose-100 bg-rose-800/70 border-2 border-rose-300 flex items-center gap-3';
+          else x.className = 'p-4 rounded-2xl text-left font-extrabold text-sm sm:text-base text-slate-400 bg-slate-900/40 border border-slate-800 flex items-center gap-3';
+        });
+        finishBossQ(ok, false, '', ch);
+      });
+    }
+
+    nx.onclick = () => {
+      SFX.click();
+      scrollTopMobile();
+      onSpNextQ();
+      r.q = makeUniqueQ(pick(b.mods), r.seen);
+      r.ans = false; r.ansRes = null; r.hintUsed = false; r.elim = []; r.paused = false;
+      r.animP = ''; r.animB = ''; r.popP = ''; r.popB = '';
+      bossKpVal = '';
+      render();
+    };
+  }
+
+  /* -------------------------------------------------------------------------
+   * TAB 6: REPORT CARD, HIGH-RES PNG EXPORT & CROSS-DEVICE SAVE
+   * ------------------------------------------------------------------------- */
+  function verifyCode() {
+    const raw = `${state.stu.name}|${state.stu.cls}|${state.stu.no}|${state.totC}|${state.totA}|${state.bosses.length}|${state.stars}`;
+    let h = 2166136261;
+    for (let i = 0; i < raw.length; i++) { h ^= raw.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return `TWSPS-${(h >>> 0).toString(16).toUpperCase().padStart(8, '0').slice(0, 6)}`;
+  }
+
+  function buildSaveCode() {
+    const compact = {
+      v: 6,
+      updatedAt: state.updatedAt || Date.now(),
+      stars: state.stars, own: state.own, eq: state.eq, st: state.st,
+      streak: state.streak, bestStreak: state.bestStreak, totC: state.totC, totA: state.totA,
+      perfectRounds: state.perfectRounds, revCleared: state.revCleared,
+      bosses: state.bosses, claimedQ: state.claimedQ, dailyCnt: state.dailyCnt,
+      subErr: state.subErr, badges: state.badges, stu: state.stu,
+      mistakes: state.mistakes.slice(0, 12).map(m => ({ ...m, svgBi: null }))
+    };
+    const jsonStr = JSON.stringify(compact);
+    const bytes = new TextEncoder().encode(jsonStr);
+    let bin = '';
+    bytes.forEach(b => { bin += String.fromCharCode(b); });
+    return `TWSPS-SAVE:${btoa(bin)}`;
+  }
+
+  function exportSaveCode() {
+    try {
+      const code = buildSaveCode();
+      const svIn = document.getElementById('sv-in');
+      if (svIn) { svIn.value = code; svIn.focus(); svIn.select(); }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).catch(() => {});
+      }
+      const ta = document.createElement('textarea'); ta.value = code; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch {}
+      document.body.removeChild(ta);
+      SFX.buy(); toast(tx('saveOk'));
+    } catch { SFX.wrong(); toast(tx('loadErr'), true); }
+  }
+
+  function exportSaveFile() {
+    try {
+      const code = buildSaveCode();
+      const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `TWSPS_Math_Save_${state.stu.cls || '4A'}_${state.stu.no || '00'}.txt`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      SFX.buy(); toast(tx('fileOk'));
+    } catch { SFX.wrong(); toast(tx('loadErr'), true); }
+  }
+
+  function importSaveCode(raw) {
+    try {
+      const s = String(raw || '').replace(/\s+/g, '');
+      const idx = s.indexOf('TWSPS-SAVE:');
+      if (idx === -1) throw new Error('bad');
+      const bin = atob(s.slice(idx + 11));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const parsed = JSON.parse(new TextDecoder().decode(bytes));
+      if (!parsed || typeof parsed !== 'object' || !parsed.st) throw new Error('bad');
+      const keepLang = state.lang, keepMute = state.mute;
+      replaceState(parsed);
+      state.lang = keepLang; state.mute = keepMute;
+      save(); SFX.win(); spawnStarShower(24); toast(tx('loadOk')); render();
+    } catch { SFX.wrong(); toast(tx('loadErr'), true); }
+  }
+
+  function viewReport(app) {
+    const acc = state.totA ? Math.round((state.totC / state.totA) * 100) : 0;
+    const str = [], foc = [];
+    MODS.forEach(m => {
+      const st = state.st[m.id], a = st.t ? Math.round((st.c / st.t) * 100) : null;
+      if (a !== null && a >= 80 && st.t >= 3) str.push(`${m.code} ${bi(m.topic)} (${a}%)`);
+      if (a === null || a < 70) foc.push(`${m.code} ${bi(m.topic)} (${a === null ? tx('unp') : `${a}%`})`);
+    });
+    const topErrs = getTopErrorSubTypes(3);
+
+    const rows = MODS.map(m => {
+      const st = state.st[m.id], a = st.t ? Math.round((st.c / st.t) * 100) : null;
+      const bar = a === null ? 'bg-slate-700' : a >= 80 ? 'bg-emerald-400' : a >= 60 ? 'bg-amber-400' : 'bg-rose-400';
+      return `<div class="p-3 rounded-2xl bg-slate-950/70 border border-slate-700/70">
+        <div class="flex justify-between text-xs font-bold mb-1.5"><span style="color:${m.c}">${m.code} · ${bi(m.topic)}</span><span class="text-slate-200">${st.c}/${st.t} ${a !== null ? `(${a}%)` : `(${tx('unp')})`}</span></div>
+        <div class="h-2 rounded-full bg-slate-800 overflow-hidden"><div class="h-full ${bar}" style="width:${a ?? 0}%"></div></div>
+      </div>`;
+    }).join('');
+
+    const badgeCards = BADGES.map(b => {
+      const has = state.badges.includes(b.id);
+      return `<div class="p-2.5 rounded-2xl border text-center ${has ? 'bg-amber-400/15 border-amber-300/60' : 'bg-slate-950/60 border-slate-800 opacity-50'}">
+        <div class="text-2xl mb-0.5">${b.ic}</div>
+        <div class="text-xs font-black ${has ? 'text-amber-200' : 'text-slate-400'}">${bi(b.n)}</div>
+        <div class="text-[10px] text-slate-300 mt-0.5">${bi(b.d)}</div>
+      </div>`;
+    }).join('');
+
+    app.innerHTML = `
+      <section class="card rounded-3xl p-4 sm:p-6">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+          <h2 class="text-xl sm:text-2xl font-black text-amber-200">📊 ${tx('repT')}</h2>
+          <span class="px-3 py-1 rounded-full bg-amber-400/20 border border-amber-300/45 text-xs font-black text-amber-200">${tx('rankLbl')}：${bi(getRank())}</span>
+        </div>
+        <p class="text-xs sm:text-sm text-slate-300 mt-1 mb-5">${tx('repS')}</p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+          <div><label class="block text-xs font-bold text-slate-300 mb-1">${tx('name')}</label><input id="st-n" value="${escHtml(state.stu.name)}" placeholder="${tx('nameP')}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"/></div>
+          <div><label class="block text-xs font-bold text-slate-300 mb-1">${tx('cls')}</label><input id="st-c" value="${escHtml(state.stu.cls)}" placeholder="${tx('clsP')}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"/></div>
+          <div><label class="block text-xs font-bold text-slate-300 mb-1">${tx('no')}</label><input id="st-no" value="${escHtml(state.stu.no)}" placeholder="${tx('noP')}" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"/></div>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5 text-center">
+          <div class="p-3 rounded-2xl bg-slate-950/80 border border-slate-700/70"><div class="text-xs text-slate-400">${tx('ansd')}</div><div class="text-xl font-black text-white">${state.totC}/${state.totA}</div></div>
+          <div class="p-3 rounded-2xl bg-slate-950/80 border border-slate-700/70"><div class="text-xs text-slate-400">${tx('acc')}</div><div class="text-xl font-black text-emerald-300">${acc}%</div></div>
+          <div class="p-3 rounded-2xl bg-slate-950/80 border border-slate-700/70"><div class="text-xs text-slate-400">${tx('bClr')}</div><div class="text-xl font-black text-amber-300">${state.bosses.length}/10</div></div>
+          <div class="p-3 rounded-2xl bg-slate-950/80 border border-slate-700/70"><div class="text-xs text-slate-400">${tx('vCode')}</div><div id="v-code" class="text-sm sm:text-base font-black text-sky-300 mt-1">${verifyCode()}</div></div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+          <div class="p-4 rounded-2xl bg-emerald-950/35 border border-emerald-400/30"><h3 class="text-sm font-black text-emerald-300 mb-2">${tx('str')}</h3><p class="text-xs sm:text-sm text-slate-200">${str.length ? str.join('、') : tx('noneYet')}</p></div>
+          <div class="p-4 rounded-2xl bg-amber-950/35 border border-amber-400/30">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h3 class="text-sm font-black text-amber-300">${tx('foc')}</h3>
+              <button id="rep-weakest" class="gold-btn px-3 py-1 rounded-lg text-[11px] font-black">${tx('trainWeakest')}</button>
+            </div>
+            <p class="text-xs sm:text-sm text-slate-200">${foc.length ? foc.join('、') : tx('allStr')}</p>
+          </div>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-rose-950/30 border border-rose-400/30 mb-5">
+          <h3 class="text-sm font-black text-rose-200 mb-2">${tx('topErrT')}</h3>
+          ${topErrs.length ? `<div class="flex flex-wrap gap-2">${topErrs.map((e, idx) => `<span class="px-3 py-1 rounded-xl bg-slate-950/85 border border-rose-400/40 text-xs font-bold text-rose-100">#${idx + 1} ${bi(e.label)} <strong class="text-amber-300">(${e.count}${tx('errUnit')})</strong></span>`).join('')}</div>`
+            : `<p class="text-xs text-slate-300">${tx('topErrNone')}</p>`}
+        </div>
+
+        <div class="mb-5">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-sm font-black text-amber-200">${tx('badgeWallT')}</h3>
+            <span class="text-xs font-bold text-slate-300">${state.badges.length} / ${BADGES.length}</span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">${badgeCards}</div>
+        </div>
+
+        <h3 class="text-sm font-black text-amber-200 mb-3">${tx('breakdown')}</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">${rows}</div>
+        <div class="flex flex-wrap gap-3 mb-6">
+          <button id="r-png" class="gold-btn px-5 py-3 rounded-2xl text-sm font-black">${tx('dlPng')}</button>
+          <button id="r-cpy" class="sky-btn px-5 py-3 rounded-2xl text-sm font-extrabold text-sky-200">${tx('copyTxt')}</button>
+        </div>
+        <div class="p-4 rounded-2xl bg-slate-950/75 border border-sky-400/30">
+          <h3 class="text-sm font-black text-sky-200 mb-1">${tx('saveBoxT')}</h3>
+          <p class="text-xs text-slate-300 mb-3">${tx('saveBoxD')}</p>
+          <div class="flex flex-wrap gap-2 mb-2.5">
+            <button id="sv-exp" class="sky-btn px-4 py-2 rounded-xl text-xs font-extrabold text-amber-200">${tx('saveCopy')}</button>
+            <button id="sv-file-dl" class="sky-btn px-4 py-2 rounded-xl text-xs font-extrabold text-emerald-200">${tx('saveFile')}</button>
+            <button id="sv-file-ul" class="sky-btn px-4 py-2 rounded-xl text-xs font-extrabold text-sky-200">${tx('loadFile')}</button>
+            <input id="sv-file-in" type="file" accept=".txt,text/plain" class="hidden"/>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <input id="sv-in" placeholder="${tx('savePh')}" class="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white font-mono"/>
+            <button id="sv-imp" class="gold-btn px-4 py-2 rounded-xl text-xs font-black">${tx('saveLoad')}</button>
+          </div>
+        </div>
+      </section>`;
+
+    const bind = (id, key) => { document.getElementById(id).oninput = e => { state.stu[key] = e.target.value.slice(0, 24); save(); document.getElementById('v-code').textContent = verifyCode(); }; };
+    bind('st-n', 'name'); bind('st-c', 'cls'); bind('st-no', 'no');
+    document.getElementById('rep-weakest').onclick = startWeakestTraining;
+    document.getElementById('r-png').onclick = exportPNG;
+    document.getElementById('r-cpy').onclick = copyReport;
+    document.getElementById('sv-exp').onclick = exportSaveCode;
+    document.getElementById('sv-file-dl').onclick = exportSaveFile;
+    const fIn = document.getElementById('sv-file-in');
+    document.getElementById('sv-file-ul').onclick = () => { SFX.click(); fIn.click(); };
+    fIn.onchange = e => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = ev => importSaveCode(ev.target?.result || '');
+      reader.onerror = () => { SFX.wrong(); toast(tx('loadErr'), true); };
+      reader.readAsText(file);
+      fIn.value = '';
+    };
+    document.getElementById('sv-imp').onclick = () => importSaveCode(document.getElementById('sv-in').value);
+  }
+
+  /* =========================================================================
+   * 11. HEADER CONTROLS, PHYSICAL KEYBOARD & BOOTSTRAP
+   * ========================================================================= */
+  document.getElementById('hud-avatar').onclick = () => { SFX.click(); tab = 'shop'; render(); };
+  document.getElementById('btn-mute').onclick = () => { state.mute = !state.mute; save(); updateHUD(); toast(state.mute ? tx('sndOff') : tx('sndOn')); };
+  document.getElementById('btn-lang').onclick = () => {
+    state.lang = state.lang === 'zh' ? 'en' : 'zh';
+    SFX.click();
+    save();
+    render();
+    window.dispatchEvent(new Event('twsps:language-changed'));
+  };
+
+  const rModal = document.getElementById('reset-modal');
+  document.getElementById('btn-reset').onclick = () => {
+    SFX.click();
+    document.getElementById('rm-title').textContent = tx('rTitle');
+    document.getElementById('rm-desc').textContent = tx('rDesc');
+    document.getElementById('rm-cancel').textContent = tx('cancel');
+    document.getElementById('rm-ok').textContent = tx('ok');
+    rModal.classList.remove('hidden'); rModal.classList.add('flex');
+  };
+  document.getElementById('rm-cancel').onclick = () => { SFX.click(); rModal.classList.add('hidden'); rModal.classList.remove('flex'); };
+  document.getElementById('rm-ok').onclick = () => {
+    const keepLang = state.lang, keepMute = state.mute;
+    replaceState(freshState()); state.lang = keepLang; state.mute = keepMute;
+    resetRoute();
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {}
+    window.dispatchEvent(new Event('twsps:local-reset'));
+    rModal.classList.add('hidden'); rModal.classList.remove('flex');
+    SFX.wrong(); toast(tx('rDone')); render();
+  };
+
+  window.addEventListener('keydown', e => {
+    const rOpen = rModal && !rModal.classList.contains('hidden');
+    const olModal = document.getElementById('twsps-ol-modal');
+    const olOpen = olModal && !olModal.classList.contains('hidden');
+
+    if (e.key === 'Escape') {
+      if (rOpen) {
+        e.preventDefault();
+        SFX.click();
+        rModal.classList.add('hidden');
+        rModal.classList.remove('flex');
+        return;
+      }
+      if (olOpen) {
+        e.preventDefault();
+        SFX.click();
+        olModal.classList.add('hidden');
+        olModal.classList.remove('flex');
+        return;
+      }
+    }
+
+    if (rOpen || olOpen) return;
+
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+    if (e.key === 'Enter' || e.key === ' ') {
+      const nextBtn = ['p-next', 'rv-nx', 'bf-nx']
+        .map(id => document.getElementById(id))
+        .find(el => el && !el.classList.contains('hidden'));
+      if (nextBtn) {
+        e.preventDefault();
+        nextBtn.click();
+        return;
+      }
+    }
+
+    const okBtn = document.getElementById('kp-ok');
+    if (okBtn) {
+      let k = null;
+      if (/^[0-9]$/.test(e.key)) k = e.key;
+      else if (e.key === 'Backspace') k = '⌫';
+      else if (e.key === 'Delete' || e.key === 'Escape') k = 'C';
+      else if (e.key === '.' || e.key === 'r' || e.key === 'R') k = 'REM';
+      else if (e.key === 'Enter') { e.preventDefault(); okBtn.click(); return; }
+      if (k) {
+        const btn = document.querySelector(`[data-kp="${k}"]`);
+        if (btn) { e.preventDefault(); btn.click(); }
+      }
+      return;
+    }
+
+    const mcIdx = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3 }[e.key.toLowerCase()];
+    if (mcIdx !== undefined) {
+      const choiceBtn = document.querySelector(`[data-o="${mcIdx}"], [data-ro="${mcIdx}"], [data-bo="${mcIdx}"]`);
+      if (choiceBtn && !choiceBtn.disabled) {
+        e.preventDefault();
+        choiceBtn.click();
+      }
+    }
+  });
+
+  function applyUrlParams() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const rawMod = (params.get('mod') || '').toLowerCase().trim();
+      const rawTab = (params.get('tab') || '').toLowerCase().trim();
+      if (rawMod) {
+        const mapAlias = rawMod === '4bm1' ? 'm10' : rawMod;
+        const found = MODS.find(m => m.id === mapAlias || m.code.toLowerCase().replace(/\s+/g, '') === rawMod);
+        if (found) {
+          startIsland(found.id);
+          toast(`${tx('urlModToast')}${found.code} ${bi(found.topic)}`);
+          return true;
+        }
+      }
+      if (rawTab && ['map', 'mistakes', 'quests', 'shop', 'boss', 'report'].includes(rawTab)) {
+        tab = rawTab;
+      }
+    } catch {}
+    return false;
+  }
+  window.addEventListener('twsps:cloud-state-loaded', event => {
+    if (!event.detail?.preserveRoute) resetRoute();
+    render();
+  });
+  window.addEventListener('twsps:local-reset', () => { resetRoute(); render(); });
+  window.addEventListener('load', () => { if (!applyUrlParams()) render(); });
+
+}

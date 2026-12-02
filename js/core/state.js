@@ -1,0 +1,169 @@
+import { BADGES, GEAR, MODS, SUB_NAMES } from "../config/constants.js";
+import { bi, tx } from "../config/i18n.js";
+import { inferSubType } from "../math/generators.js";
+
+export const STORE_KEY = "star_wish_p4_v6";
+const clampTier = (cat, t) => Math.max(0, Math.min(GEAR[cat].length - 1, Number.isInteger(+t) ? +t : 0));
+export function freshState() {
+  const st = {}; MODS.forEach(m => { st[m.id] = { c: 0, t: 0 }; });
+  return {
+    lang: 'zh', mute: false, stars: 0, updatedAt: 0,
+    own: { weapon: [0], cape: [0], pet: [0] },
+    eq: { weapon: 0, cape: 0, pet: 0 },
+    st, streak: 0, bestStreak: 0, totC: 0, totA: 0,
+    perfectRounds: 0, revCleared: 0,
+    bosses: [], claimedQ: [], dailyCnt: 0,
+    mistakes: [], subErr: {}, badges: [],
+    stu: { name: '', cls: '4A', no: '' }
+  };
+}
+export function sanitizeState(p) {
+  const base = freshState();
+  if (!p || typeof p !== 'object') return base;
+  const isPlainObj = v => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+  const s = {
+    ...base, ...p,
+    updatedAt: Math.max(0, +p.updatedAt || 0),
+    stars: Math.max(0, +p.stars || 0),
+    streak: Math.max(0, +p.streak || 0),
+    bestStreak: Math.max(0, +p.bestStreak || 0, +p.streak || 0),
+    totC: Math.max(0, +p.totC || 0),
+    totA: Math.max(0, +p.totA || 0),
+    perfectRounds: Math.max(0, +p.perfectRounds || 0),
+    revCleared: Math.max(0, +p.revCleared || 0),
+    dailyCnt: Math.max(0, +p.dailyCnt || 0),
+    own: { ...base.own, ...(isPlainObj(p.own) ? p.own : {}) },
+    eq: { ...base.eq, ...(isPlainObj(p.eq) ? p.eq : {}) },
+    stu: { ...base.stu, ...(isPlainObj(p.stu) ? p.stu : {}) },
+    st: { ...base.st },
+    bosses: Array.isArray(p.bosses) ? [...new Set(p.bosses.map(Number).filter(n => n >= 1 && n <= 10))] : [],
+    claimedQ: Array.isArray(p.claimedQ) ? p.claimedQ.filter(id => typeof id === 'string') : [],
+    subErr: (p.subErr && typeof p.subErr === 'object' && !Array.isArray(p.subErr)) ? { ...p.subErr } : {},
+    badges: Array.isArray(p.badges) ? [...new Set(p.badges.filter(id => typeof id === 'string'))] : [],
+    mistakes: Array.isArray(p.mistakes)
+      ? p.mistakes
+          .filter(x => x && x.modId && x.q && Array.isArray(x.opts) && x.opts.length === 4 && Number.isInteger(x.ansIdx) && x.ansIdx >= 0 && x.ansIdx < 4)
+          .map(x => (x.q && typeof x.q.zh === 'string' && x.q.zh.startsWith('以下哪個數')) ? { ...x, numAns: null } : x)
+          .slice(0, 30)
+      : []
+  };
+  ['weapon', 'cape', 'pet'].forEach(cat => {
+    const arr = Array.isArray(s.own[cat]) ? s.own[cat].map(t => clampTier(cat, t)) : [0];
+    if (!arr.includes(0)) arr.unshift(0);
+    s.own[cat] = [...new Set(arr)];
+    const eqT = clampTier(cat, s.eq[cat]);
+    s.eq[cat] = s.own[cat].includes(eqT) ? eqT : 0;
+  });
+  MODS.forEach(m => {
+    if (p.st && p.st[m.id]) s.st[m.id] = { c: Math.max(0, +p.st[m.id].c || 0), t: Math.max(0, +p.st[m.id].t || 0) };
+  });
+  return s;
+}
+
+export function loadState() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    return raw ? sanitizeState(JSON.parse(raw)) : freshState();
+  } catch { return freshState(); }
+}
+
+export const state = loadState();
+let saveHook = null;
+
+export function setSaveHook(hook) {
+  if (hook !== null && typeof hook !== 'function') {
+    throw new TypeError('Save hook must be a function or null');
+  }
+  saveHook = hook;
+}
+
+export function save() {
+  state.updatedAt = Date.now();
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch {}
+  if (saveHook) saveHook();
+}
+
+export function replaceState(nextState) {
+  const sanitized = sanitizeState(nextState);
+  Object.keys(state).forEach(key => delete state[key]);
+  Object.assign(state, sanitized);
+  return state;
+}
+
+
+export function getStats() {
+  const base = { atk: 20, hp: 100, def: 8 };
+  const w = GEAR.weapon[state.eq.weapon] || GEAR.weapon[0];
+  const c = GEAR.cape[state.eq.cape] || GEAR.cape[0];
+  const p = GEAR.pet[state.eq.pet] || GEAR.pet[0];
+  const bonus = { atk: w.atk + c.atk + p.atk, hp: w.hp + c.hp + p.hp, def: w.def + c.def + p.def };
+  const tot = { atk: base.atk + bonus.atk, hp: base.hp + bonus.hp, def: base.def + bonus.def };
+  return { base, bonus, tot, power: Math.round(tot.atk * 2.2 + tot.hp * 0.45 + tot.def * 1.8) };
+}
+
+export function recordMistake(q) {
+  if (!q || !q.modId || !q.q || !Array.isArray(q.opts)) return;
+  const sub = q.subType || inferSubType(q);
+  if (sub) state.subErr[sub] = (state.subErr[sub] || 0) + 1;
+  const key = `${q.modId}|${q.q.zh}`;
+  const idx = state.mistakes.findIndex(m => `${m.modId}|${m.q?.zh}` === key);
+  const entry = {
+    uid: `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    modId: q.modId, subType: sub,
+    q: q.q, svgBi: q.svgBi || null,
+    opts: q.opts, ansIdx: q.ansIdx, numAns: q.numAns ?? null, exp: q.exp
+  };
+  if (idx >= 0) state.mistakes.splice(idx, 1);
+  state.mistakes.unshift(entry);
+  if (state.mistakes.length > 30) state.mistakes.length = 30;
+}
+
+export function removeMistakeByUid(uid) {
+  const idx = state.mistakes.findIndex(m => m.uid === uid);
+  if (idx >= 0) state.mistakes.splice(idx, 1);
+}
+
+export function getTopErrorSubTypes(limit = 3) {
+  const counts = { ...(state.subErr || {}) };
+  if (!Object.keys(counts).length && Array.isArray(state.mistakes)) {
+    state.mistakes.forEach(m => {
+      const key = m.subType || inferSubType(m);
+      if (key) counts[key] = (counts[key] || 0) + 1;
+    });
+  }
+  return Object.entries(counts)
+    .filter(([key, count]) => count > 0 && SUB_NAMES[key])
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([key, count]) => ({ key, label: SUB_NAMES[key], count }));
+}
+
+export function spawnStarShower(count = 26) {
+  const syms = ['⭐', '✨', '🌟', '💫'];
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement('span');
+    el.className = 'star-confetti text-lg sm:text-2xl';
+    el.textContent = syms[i % syms.length];
+    el.style.left = `${(Math.random() * 94 + 3).toFixed(1)}vw`;
+    el.style.setProperty('--dx', `${((Math.random() - 0.5) * 140).toFixed(0)}px`);
+    el.style.setProperty('--dur', `${(1.15 + Math.random() * 0.75).toFixed(2)}s`);
+    el.style.animationDelay = `${(Math.random() * 0.28).toFixed(2)}s`;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 2200);
+  }
+}
+
+export function checkBadges(notify = message => {
+  window.dispatchEvent(new CustomEvent('twsps:toast', { detail: message }));
+}) {
+  let unlockedAny = false;
+  BADGES.forEach(b => {
+    if (!state.badges.includes(b.id) && b.fn(state)) {
+      state.badges.push(b.id);
+      unlockedAny = true;
+      notify(`${tx('badgeToast', state.lang)}${b.ic} ${bi(b.n, state.lang)}`);
+    }
+  });
+  if (unlockedAny) { spawnStarShower(22); save(); }
+  return unlockedAny;
+}
