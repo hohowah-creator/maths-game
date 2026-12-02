@@ -259,8 +259,6 @@ function renderRows(players) {
 
 function renderDashboard() {
   if (sessionStorage.getItem(ACCESS_KEY) !== "1") return renderPin();
-  const players = visiblePlayers();
-  const stats = summary(players);
   const classes = [...new Set(state.players.map(player => player.cls).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   app.innerHTML = `
     <header class="card rounded-2xl p-4 sm:p-5 mb-5 border-amber-300/35 flex flex-wrap items-center justify-between gap-3">
@@ -268,6 +266,42 @@ function renderDashboard() {
       <div class="flex flex-wrap gap-2"><a href="index.html" class="sky-btn px-3 py-2 rounded-xl text-sm font-bold text-sky-100">${escapeHtml(t("back"))}</a><button id="lang-toggle" class="sky-btn px-3 py-2 rounded-xl text-sm font-bold text-sky-100">${t("language")}</button><button id="refresh" class="sky-btn px-3 py-2 rounded-xl text-sm font-bold text-sky-100">${escapeHtml(t("refresh"))}</button></div>
     </header>
     ${state.error ? `<p class="card rounded-xl p-4 mb-5 text-rose-200" role="alert">${escapeHtml(t("fetchError"))} <span class="text-xs">${escapeHtml(state.error)}</span></p>` : ""}
+    <div id="dashboard-body">
+      <section id="dashboard-summary"></section>
+      <section class="card rounded-2xl p-4 mb-5">
+        <div class="flex flex-wrap items-end gap-3">
+          <label class="text-xs text-sky-100 font-bold">${escapeHtml(t("filter"))}<select id="class-filter" class="block mt-1 min-w-32 rounded-xl bg-slate-950 border border-slate-600 text-white px-3 py-2">
+            <option value="">${escapeHtml(t("allClasses"))}</option>${classes.map(cls => `<option value="${escapeHtml(cls)}" ${state.cls === cls ? "selected" : ""}>${escapeHtml(cls)}</option>`).join("")}
+          </select></label>
+          <label class="text-xs text-sky-100 font-bold flex-1 min-w-48">${escapeHtml(t("search"))}<input id="student-search" value="${escapeHtml(state.search)}" class="block mt-1 w-full rounded-xl bg-slate-950 border border-slate-600 text-white px-3 py-2" placeholder="${escapeHtml(t("search"))}" /></label>
+          <label class="text-xs text-sky-100 font-bold">${escapeHtml(t("sort"))}<select id="sort-select" class="block mt-1 rounded-xl bg-slate-950 border border-slate-600 text-white px-3 py-2">
+            <option value="no" ${state.sort === "no" ? "selected" : ""}>${escapeHtml(t("sortNo"))}</option><option value="stars" ${state.sort === "stars" ? "selected" : ""}>${escapeHtml(t("sortStars"))}</option><option value="accuracy" ${state.sort === "accuracy" ? "selected" : ""}>${escapeHtml(t("sortAccuracy"))}</option><option value="independent" ${state.sort === "independent" ? "selected" : ""}>${escapeHtml(t("sortIndependent"))}</option><option value="scaffold" ${state.sort === "scaffold" ? "selected" : ""}>${escapeHtml(t("sortScaffold"))}</option><option value="total" ${state.sort === "total" ? "selected" : ""}>${escapeHtml(t("sortTotal"))}</option>
+          </select></label>
+          <button id="sort-order" class="sky-btn rounded-xl px-3 py-2 text-sm text-white" aria-label="Toggle sort order">${state.order === "asc" ? "↑" : "↓"}</button>
+          <button id="export-csv" class="gold-btn rounded-xl px-4 py-2 text-sm">${escapeHtml(t("export"))}</button>
+        </div>
+        <p class="text-[11px] text-slate-400 mt-2">${escapeHtml(t("selectedClass"))}</p>
+      </section>
+      <div id="dashboard-results"></div>
+    </div>`;
+  document.getElementById("lang-toggle").onclick = toggleLanguage;
+  document.getElementById("refresh").onclick = loadPlayers;
+  document.getElementById("class-filter").onchange = event => { state.cls = event.target.value; renderDashboardBody(); };
+  document.getElementById("student-search").oninput = event => { state.search = event.target.value; renderDashboardBody(); };
+  document.getElementById("sort-select").onchange = event => { state.sort = event.target.value; renderDashboardBody(); };
+  document.getElementById("sort-order").onclick = () => {
+    state.order = state.order === "asc" ? "desc" : "asc";
+    document.getElementById("sort-order").textContent = state.order === "asc" ? "↑" : "↓";
+    renderDashboardBody();
+  };
+  document.getElementById("export-csv").onclick = () => exportCsv(visiblePlayers());
+  renderDashboardBody();
+}
+
+function renderDashboardBody() {
+  const players = visiblePlayers();
+  const stats = summary(players);
+  document.getElementById("dashboard-summary").innerHTML = `
     <section class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-5">
       <article class="card rounded-2xl p-4"><p class="text-xs text-sky-200 font-bold">${escapeHtml(t("students"))}</p><p class="text-2xl font-black text-white mt-1">${players.length}</p></article>
       <article class="card rounded-2xl p-4"><p class="text-xs text-sky-200 font-bold">${escapeHtml(t("accuracy"))}</p><p class="text-2xl font-black text-emerald-200 mt-1">${stats.questions ? `${Math.round(stats.average * 100)}%` : "—"}</p></article>
@@ -276,20 +310,8 @@ function renderDashboard() {
       <article class="card rounded-2xl p-4"><p class="text-xs text-sky-200 font-bold">${escapeHtml(t("stars"))}</p><p class="text-2xl font-black text-amber-200 mt-1">⭐ ${stats.stars}</p></article>
       <article class="card rounded-2xl p-4"><p class="text-xs text-sky-200 font-bold">${escapeHtml(t("weakest"))}</p><p class="text-lg font-black text-rose-200 mt-1">${stats.weakest ? `${escapeHtml(stats.weakest.module.code)} · ${escapeHtml(translation(stats.weakest.module.topic))} (${percent(stats.weakest.c, stats.weakest.t)})` : "—"}</p></article>
     </section>
-    <section class="card rounded-2xl p-4 mb-5">
-      <div class="flex flex-wrap items-end gap-3">
-        <label class="text-xs text-sky-100 font-bold">${escapeHtml(t("filter"))}<select id="class-filter" class="block mt-1 min-w-32 rounded-xl bg-slate-950 border border-slate-600 text-white px-3 py-2">
-          <option value="">${escapeHtml(t("allClasses"))}</option>${classes.map(cls => `<option value="${escapeHtml(cls)}" ${state.cls === cls ? "selected" : ""}>${escapeHtml(cls)}</option>`).join("")}
-        </select></label>
-        <label class="text-xs text-sky-100 font-bold flex-1 min-w-48">${escapeHtml(t("search"))}<input id="student-search" value="${escapeHtml(state.search)}" class="block mt-1 w-full rounded-xl bg-slate-950 border border-slate-600 text-white px-3 py-2" placeholder="${escapeHtml(t("search"))}" /></label>
-        <label class="text-xs text-sky-100 font-bold">${escapeHtml(t("sort"))}<select id="sort-select" class="block mt-1 rounded-xl bg-slate-950 border border-slate-600 text-white px-3 py-2">
-          <option value="no" ${state.sort === "no" ? "selected" : ""}>${escapeHtml(t("sortNo"))}</option><option value="stars" ${state.sort === "stars" ? "selected" : ""}>${escapeHtml(t("sortStars"))}</option><option value="accuracy" ${state.sort === "accuracy" ? "selected" : ""}>${escapeHtml(t("sortAccuracy"))}</option><option value="independent" ${state.sort === "independent" ? "selected" : ""}>${escapeHtml(t("sortIndependent"))}</option><option value="scaffold" ${state.sort === "scaffold" ? "selected" : ""}>${escapeHtml(t("sortScaffold"))}</option><option value="total" ${state.sort === "total" ? "selected" : ""}>${escapeHtml(t("sortTotal"))}</option>
-        </select></label>
-        <button id="sort-order" class="sky-btn rounded-xl px-3 py-2 text-sm text-white" aria-label="Toggle sort order">${state.order === "asc" ? "↑" : "↓"}</button>
-        <button id="export-csv" class="gold-btn rounded-xl px-4 py-2 text-sm">${escapeHtml(t("export"))}</button>
-      </div>
-      <p class="text-[11px] text-slate-400 mt-2">${escapeHtml(t("selectedClass"))}</p>
-    </section>
+    `;
+  document.getElementById("dashboard-results").innerHTML = `
     ${renderAnalysis(players)}
     <section class="card rounded-2xl p-4 sm:p-5">
       <h2 class="text-lg sm:text-xl font-black text-amber-100 mb-3">${escapeHtml(t("studentsTitle"))}</h2>
@@ -298,14 +320,7 @@ function renderDashboard() {
         <tbody>${renderRows(players)}</tbody>
       </table></div>
     </section>`;
-  document.getElementById("lang-toggle").onclick = toggleLanguage;
-  document.getElementById("refresh").onclick = loadPlayers;
-  document.getElementById("class-filter").onchange = event => { state.cls = event.target.value; renderDashboard(); };
-  document.getElementById("student-search").oninput = event => { state.search = event.target.value; renderDashboard(); const input = document.getElementById("student-search"); input.focus(); input.setSelectionRange(input.value.length, input.value.length); };
-  document.getElementById("sort-select").onchange = event => { state.sort = event.target.value; renderDashboard(); };
-  document.getElementById("sort-order").onclick = () => { state.order = state.order === "asc" ? "desc" : "asc"; renderDashboard(); };
-  document.getElementById("export-csv").onclick = () => exportCsv(players);
-  document.querySelectorAll("[data-student]").forEach(row => {
+  document.getElementById("dashboard-results").querySelectorAll("[data-student]").forEach(row => {
     const open = () => showStudent(state.players.find(player => player.id === row.dataset.student));
     row.onclick = open;
     row.onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); } };
@@ -391,7 +406,7 @@ function exportCsv(players) {
   link.href = url;
   link.download = `TWSPS_teacher_results_${state.cls || "all"}_${new Date().toISOString().slice(0, 10)}.csv`;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 async function loadPlayers() {

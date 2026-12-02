@@ -72,17 +72,26 @@ export function sanitizeState(p) {
         const value = Number(saved[key]);
         return Number.isFinite(value) ? Math.max(0, value) : 0;
       };
+      const scaffoldLevels = hasLevels
+        ? Object.fromEntries([0, 1, 2, 3].map(level => [
+            `l${level}`,
+            Math.max(0, Number(nestedLevels[`l${level}`] ?? nestedLevels[level]) || 0)
+          ]))
+        : null;
+      const independentCorrect = readCorrectCount('independentCorrect');
+      const assistedCorrect = readCorrectCount('assistedCorrect');
+      const independentAttemptsKnown = readAttemptCount('independentAttemptsKnown');
+      const assistedAttemptsKnown = readAttemptCount('assistedAttemptsKnown');
       return [module.id, {
-        independentCorrect: readCorrectCount('independentCorrect'),
-        assistedCorrect: readCorrectCount('assistedCorrect'),
-        independentAttemptsKnown: readAttemptCount('independentAttemptsKnown'),
-        assistedAttemptsKnown: readAttemptCount('assistedAttemptsKnown'),
-        scaffoldLevels: hasLevels
-          ? Object.fromEntries([0, 1, 2, 3].map(level => [
-              `l${level}`,
-              Math.max(0, Number(nestedLevels[`l${level}`] ?? nestedLevels[level]) || 0)
-            ]))
-          : null
+        independentCorrect,
+        assistedCorrect,
+        independentAttemptsKnown: hasLevels && independentAttemptsKnown === null
+          ? Math.max(scaffoldLevels.l0, independentCorrect || 0)
+          : independentAttemptsKnown,
+        assistedAttemptsKnown: hasLevels && assistedAttemptsKnown === null
+          ? Math.max(scaffoldLevels.l1 + scaffoldLevels.l2 + scaffoldLevels.l3, assistedCorrect || 0)
+          : assistedAttemptsKnown,
+        scaffoldLevels
       }];
     })),
     badges: Array.isArray(p.badges) ? [...new Set(p.badges.filter(id => typeof id === 'string'))] : [],

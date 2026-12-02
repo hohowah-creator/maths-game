@@ -1,4 +1,4 @@
-import { BADGES, BOSSES, GEAR, MODS, QUESTS } from "../config/constants.js";
+import { BADGES, BOSSES, GEAR, MODS, QUESTS, SUB_NAMES } from "../config/constants.js";
 import { L, bi as translateBi, tx as translate } from "../config/i18n.js";
 import { SFX } from "../core/audio.js";
 import { checkBadges, freshState, getStats, getTopErrorSubTypes, recordMistake, recordSubAttempt, removeMistakeByUid, replaceState, save, spawnStarShower, state, STORE_KEY } from "../core/state.js";
@@ -39,16 +39,17 @@ export function startGame() {
 
   function findWeakestModule() {
     let best = MODS[0], bestScore = Infinity, bestSub = '';
+    const modIdFromSub = k => (k.startsWith('bar_') ? 'm14' : k.split('_')[0]);
     MODS.forEach(m => {
       const st = state.st[m.id] || { c: 0, t: 0 };
       const score = st.t === 0 ? -1 : (st.c / st.t);
       if (score < bestScore) { bestScore = score; best = m; }
     });
     const topErrs = getTopErrorSubTypes(3);
-    const errInMod = topErrs.find(e => e.key.startsWith(best.id + '_'));
+    const errInMod = topErrs.find(e => modIdFromSub(e.key) === best.id);
     if (errInMod) bestSub = errInMod.key;
     else if (topErrs.length) {
-      const mPrefix = topErrs[0].key.split('_')[0];
+      const mPrefix = modIdFromSub(topErrs[0].key);
       const found = MODS.find(x => x.id === mPrefix);
       if (found && bestScore >= 0.7) { best = found; bestSub = topErrs[0].key; }
     }
@@ -389,7 +390,7 @@ export function startGame() {
       };
       const onSubmit = () => {
         if (pAns) return;
-        if (pScaffold?.level >= 3 && pScaffold.stepIndex < q.scaffold.subSteps.length) {
+        if (pScaffold?.level >= 3 && pScaffold.stepIndex < (q.scaffold?.subSteps?.length ?? 0)) {
           toast(tx('scaffoldStepsDone'), true);
           return;
         }
@@ -412,7 +413,7 @@ export function startGame() {
       const btns = app.querySelectorAll('[data-o]');
       btns.forEach(b => b.onclick = () => {
         if (pAns) return;
-        if (pScaffold?.level >= 3 && pScaffold.stepIndex < q.scaffold.subSteps.length) {
+        if (pScaffold?.level >= 3 && pScaffold.stepIndex < (q.scaffold?.subSteps?.length ?? 0)) {
           toast(tx('scaffoldStepsDone'), true);
           return;
         }
@@ -512,7 +513,7 @@ export function startGame() {
           ${diagram ? `<div class="mb-2 p-2.5 rounded-xl bg-slate-900/75 border border-slate-800">${diagram}</div>` : ''}
           ${svg
             ? `<div class="mist-svg mb-2 p-2.5 rounded-xl bg-slate-900/75 border border-slate-800">${svg}</div>`
-            : (['m3', 'm4', 'm9'].includes(item.modId)
+            : (['m3', 'm4', 'm5', 'm9'].includes(item.modId)
               ? `<div class="mb-2 px-3 py-1.5 rounded-xl bg-slate-900/75 border border-slate-800 text-xs font-bold text-sky-300">${state.lang === 'zh' ? '🖼️ 圖形題（跨裝置存檔已精簡圖片，點擊「單題重練」將自動生成新圖）' : '🖼️ Diagram Question (image omitted in compact save; click "Retry" to generate a new diagram)'}</div>`
               : '')}
           ${open ? `
@@ -1235,7 +1236,8 @@ export function startGame() {
       streak: state.streak, bestStreak: state.bestStreak, totC: state.totC, totA: state.totA,
       perfectRounds: state.perfectRounds, revCleared: state.revCleared,
       bosses: state.bosses, claimedQ: state.claimedQ, dailyCnt: state.dailyCnt,
-      subErr: state.subErr, badges: state.badges, stu: state.stu,
+      subErr: state.subErr, subStats: state.subStats, scaffoldStats: state.scaffoldStats,
+      badges: state.badges, stu: state.stu,
       mistakes: state.mistakes.slice(0, 12).map(m => ({ ...m, svgBi: null }))
     };
     const jsonStr = JSON.stringify(compact);

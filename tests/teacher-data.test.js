@@ -44,8 +44,8 @@ replaceState({
   scaffoldStats: { m1: { 0: 2, 1: 1, 2: 0, 3: 0 } }
 });
 recordSubAttempt(question, true);
-assert.equal(getScaffoldMetrics(state.scaffoldStats.m1).independentCorrectRate, 1);
-assert.equal(state.scaffoldStats.m1.independentAttemptsKnown, 1);
+assert.equal(getScaffoldMetrics(state.scaffoldStats.m1).independentCorrectRate, 1 / 3);
+assert.equal(state.scaffoldStats.m1.independentAttemptsKnown, 3);
 
 assert.equal(normalizeClass(" 4a "), "4A");
 assert.equal(normalizeClass(" 4b "), "4B");

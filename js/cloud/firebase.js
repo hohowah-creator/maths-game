@@ -516,11 +516,13 @@ setSaveHook(() => {
 
   renderOnlineBar();
   if (session) {
-    localStorage.setItem(LOCAL_OWNER_KEY, session.id);
+    const startupId = session.id;
+    localStorage.setItem(LOCAL_OWNER_KEY, startupId);
     (async () => {
       try {
         renderOnlineBar("checkingCloud");
-        const snap = await getDoc(doc(db, "players", session.id));
+        const snap = await getDoc(doc(db, "players", startupId));
+        if (session?.id !== startupId) return;
         const cloudSt = snap.exists() ? safeParseSave(snap.data().saveJson) : null;
         if (cloudSt) {
           const localSt = state;
@@ -532,6 +534,7 @@ setSaveHook(() => {
         }
         await pushToCloud(false);
       } catch (err) {
+        if (session?.id !== startupId) return;
         console.error(err);
         renderOnlineBar("offlineSave");
       }
