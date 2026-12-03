@@ -87,6 +87,192 @@
     .scene3d-canvas:active { cursor: grabbing; }
     .boss-scene { height: min(58vw, 350px); min-height: 240px; }
     .boss-combat-screen { position: relative; font-variant-numeric: tabular-nums; }
+    .boss-combat-screen {
+      display: grid; grid-template-rows: auto minmax(145px, 21vh) minmax(0, 1fr);
+      gap: 8px; height: calc(100vh - 235px); height: calc(100dvh - 235px);
+      min-height: 500px; max-height: 920px;
+    }
+    .boss-top-hud {
+      position: relative; z-index: 10; display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 1.15fr) minmax(0, 1fr);
+      align-items: center; gap: 12px; min-height: 58px; padding: 8px 14px;
+      border: 1px solid rgba(226,232,240,.3); border-radius: 16px;
+      background: linear-gradient(110deg, rgba(10,18,42,.92), rgba(22,31,62,.86), rgba(10,18,42,.92));
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 5px 16px rgba(2,6,23,.32);
+      backdrop-filter: blur(8px); font-variant-numeric: tabular-nums;
+    }
+    .boss-hud-unit { min-width: 0; }
+    .boss-hud-unit-right { text-align: right; }
+    .boss-hud-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: #e2e8f0; font-size: 12px; font-weight: 900; text-shadow: 0 1px 4px #020617; }
+    .boss-hud-heading strong { color: #fff; font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .boss-hud-health, .boss-hud-charge-track {
+      position: relative; display: block; height: 11px; margin-top: 5px; overflow: hidden;
+      border: 1px solid rgba(255,255,255,.24); border-radius: 999px; background: rgba(2,6,23,.86);
+      box-shadow: inset 0 2px 4px rgba(0,0,0,.4);
+    }
+    .boss-hud-health-buffer, .boss-hud-health-fill, .boss-hud-charge-fill {
+      position: absolute; inset: 0 auto 0 0; display: block; height: 100%; border-radius: inherit;
+      transition: width .32s ease;
+    }
+    .boss-hud-health-buffer { background: rgba(254,240,138,.92); transition: width .82s ease .18s; }
+    .boss-hud-health-buffer-boss { background: rgba(253,164,175,.88); }
+    .boss-hud-health-player { background: linear-gradient(90deg, #059669, #6ee7b7); box-shadow: 0 0 10px rgba(52,211,153,.48); }
+    .boss-hud-health-player.is-critical { background: linear-gradient(90deg, #be123c, #fb7185); }
+    .boss-hud-health-boss { background: linear-gradient(90deg, #be123c, #fb7185); box-shadow: 0 0 10px rgba(244,63,94,.42); }
+    .boss-hud-charge { min-width: 0; }
+    .boss-hud-charge .boss-hud-heading { justify-content: center; }
+    .boss-hud-charge-track { height: 12px; border-color: rgba(148,163,184,.34); transition: box-shadow .2s ease; }
+    .boss-hud-charge-fill { background: linear-gradient(90deg, #0ea5e9, #818cf8); }
+    .boss-hud-charge-fill.is-danger { background: linear-gradient(90deg, #f97316, #fb7185); box-shadow: 0 0 12px rgba(251,113,133,.68); }
+    .boss-hud-charge-track.is-danger { animation: bossChargeWarn .78s ease-in-out infinite alternate; }
+    .boss-hud-charge-caption { margin-top: 2px; color: #cbd5e1; text-align: center; font-size: 10px; font-weight: 900; line-height: 1; }
+    .boss-arena-frame {
+      position: relative; z-index: 0; min-height: 0; overflow: hidden; isolation: isolate;
+      border: 1px solid rgba(125,211,252,.36); border-radius: 18px;
+      background: #0b1730; box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 8px 20px rgba(2,6,23,.32);
+    }
+    .boss-arena-canvas { display: block; width: 100%; height: 100%; }
+    .boss-result-frame { height: 240px; min-height: 200px; }
+    .boss-combat-screen .boss-question-card { min-height: 0; overflow: auto; padding: 10px 14px; }
+    .boss-question-card .battle-question-heading { margin-bottom: 5px; }
+    .boss-question-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+    .boss-question-tools button, .boss-hint-skill { min-height: 48px; padding: 7px 11px; border-radius: 12px; font-size: 12px; font-weight: 900; }
+    .boss-question-tools .is-selected { color: #fef3c7; border-color: rgba(251,191,36,.65); }
+    .boss-question-card .battle-question-text { margin: 3px 0 7px; font-size: 18px; line-height: 1.45; }
+    .boss-question-card .battle-question-visual { max-height: 128px; margin-bottom: 6px; padding-block: 4px; overflow: auto; }
+    .boss-question-card .battle-question-visual svg { display: block; width: auto; max-width: 100%; max-height: 118px; margin-inline: auto; }
+    .boss-question-card .battle-answer-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 7px; }
+    .boss-question-card .battle-answer {
+      min-width: 0; min-height: 58px; justify-content: center; padding: 7px 8px;
+      border: 2px solid #aeb8ca; border-bottom-width: 4px; border-radius: 14px;
+      background: linear-gradient(180deg, #fff, #e8edf5); color: #172554;
+      box-shadow: inset 0 1px 0 #fff, 0 3px 0 #64748b, 0 6px 12px rgba(2,6,23,.18);
+      font-size: 20px; line-height: 1.4; transition: transform .14s ease, box-shadow .14s ease, background .14s ease;
+    }
+    .boss-question-card .battle-answer:hover:not(:disabled), .boss-hint-skill:hover:not(:disabled) { transform: translateY(-2px); }
+    .boss-question-card .battle-answer:active:not(:disabled), .boss-hint-skill:active:not(:disabled) { transform: scale(.96); }
+    .boss-question-card .battle-answer.is-correct { border-color: #34d399; background: linear-gradient(180deg, #d1fae5, #a7f3d0); color: #064e3b; box-shadow: 0 3px 0 #047857; }
+    .boss-question-card .battle-answer.is-wrong { border-color: #fb7185; background: linear-gradient(180deg, #fff1f2, #ffe4e6); color: #881337; box-shadow: 0 3px 0 #be123c; }
+    .boss-question-card .battle-answer.is-eliminated { opacity: .46; }
+    .boss-question-card .battle-answer-letter { width: 30px; height: 30px; font-size: 14px; }
+    .boss-hint-skill {
+      display: grid; place-items: center; min-width: 0; border: 3px double #fcd34d;
+      background: linear-gradient(180deg, #fff7cc, #fbbf24); color: #422006;
+      box-shadow: inset 0 1px 0 #fff, 0 4px 0 #a16207, 0 7px 14px rgba(2,6,23,.22);
+      transition: transform .14s ease, box-shadow .14s ease, filter .14s ease;
+    }
+    .boss-hint-skill.is-encouraged { box-shadow: 0 0 0 3px rgba(253,230,138,.52), 0 0 20px rgba(251,191,36,.42), 0 4px 0 #a16207; }
+    .boss-hint-skill:disabled { opacity: .52; }
+    .boss-hint-skill:focus-visible, .boss-question-tools button:focus-visible { outline: 3px solid #4f46e5; outline-offset: 2px; }
+    .boss-hint-row { display: flex; justify-content: flex-end; margin-top: 8px; }
+    .boss-hint-row .boss-hint-skill { min-width: 150px; }
+    .battle-scaffold-hint { margin: 5px 0; padding: 8px 11px; border: 1px solid #fbbf24; border-radius: 12px; background: #fffbeb; color: #422006; font-size: 14px; line-height: 1.5; }
+    .battle-scaffold-hint strong { margin-right: 6px; }
+    .boss-question-footer { display: flex; justify-content: flex-end; margin-top: 7px; }
+    .boss-question-footer button { min-height: 48px; padding: 8px 20px; border-radius: 12px; }
+    .boss-question-card .battle-question-heading > span { display: flex; align-items: center; gap: 8px; }
+    .boss-question-card .battle-module-chip { color: #312e81; }
+    .practice-combat-screen {
+      display: grid; grid-template-rows: auto minmax(120px, 18vh) minmax(0, 1fr);
+      gap: 8px; height: calc(100vh - 250px); height: calc(100dvh - 250px);
+      min-height: 480px; max-height: 920px; font-variant-numeric: tabular-nums;
+    }
+    .practice-top-hud {
+      position: relative; z-index: 10; display: grid;
+      grid-template-columns: minmax(205px, 1fr) minmax(220px, 1.2fr) minmax(310px, 1.55fr);
+      align-items: center; gap: 10px; min-height: 64px; padding: 7px 12px;
+      border: 1px solid rgba(226,232,240,.3); border-radius: 16px;
+      background: linear-gradient(110deg, rgba(10,18,42,.93), rgba(22,31,62,.87), rgba(10,18,42,.93));
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 5px 16px rgba(2,6,23,.32);
+      backdrop-filter: blur(8px);
+    }
+    .practice-hud-player, .practice-hud-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .practice-back-btn, .practice-tool-btn { min-height: 48px; padding: 7px 10px; border-radius: 12px; color: #e2e8f0; font-size: 12px; font-weight: 900; }
+    .practice-p1 { display: grid; min-width: 36px; height: 36px; place-items: center; border: 2px solid #7dd3fc; border-radius: 50%; background: #0c2845; color: #e0f2fe; font-size: 12px; font-weight: 1000; text-shadow: 0 1px 4px #020617; }
+    .practice-stars { color: #fde68a; font-size: 14px; white-space: nowrap; text-shadow: 0 1px 4px #020617; }
+    .practice-hud-progress { min-width: 0; text-align: center; }
+    .practice-module-title { display: flex; justify-content: center; align-items: center; gap: 8px; overflow: hidden; color: #fff; font-size: 13px; font-weight: 900; text-shadow: 0 1px 4px #020617; }
+    .practice-module-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .practice-module-chip { flex: 0 0 auto; padding: 3px 8px; border: 1px solid color-mix(in srgb, var(--module-color) 72%, white); border-radius: 999px; background: rgba(2,6,23,.78); color: var(--module-color); font-size: 11px; font-weight: 1000; }
+    .practice-round-label { margin-top: 2px; color: #e2e8f0; font-size: 11px; font-weight: 900; text-shadow: 0 1px 4px #020617; }
+    .practice-round-dots { display: flex; justify-content: center; gap: 8px; margin-top: 4px; }
+    .practice-round-dot { display: grid; width: 16px; height: 16px; place-items: center; border: 1px solid #64748b; border-radius: 50%; background: #334155; color: #fff; font-size: 10px; font-weight: 1000; line-height: 1; }
+    .practice-round-dot.is-current { border-color: #fde68a; background: #fbbf24; color: #422006; box-shadow: 0 0 8px rgba(251,191,36,.55); }
+    .practice-round-dot.is-correct { border-color: #34d399; background: #047857; }
+    .practice-round-dot.is-wrong { border-color: #fda4af; background: #be123c; }
+    .practice-hud-tools { justify-content: flex-end; }
+    .practice-tool-btn.is-selected { border-color: rgba(251,191,36,.65); color: #fef3c7; }
+    .practice-guardian-tag { flex: 0 0 auto; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--module-color) 70%, white); border-radius: 12px; background: color-mix(in srgb, var(--module-color) 18%, #0f172a); color: #fff; font-size: 12px; font-weight: 900; text-shadow: 0 1px 4px #020617; }
+    .practice-arena-frame { position: relative; z-index: 0; min-height: 0; overflow: hidden; isolation: isolate; border: 1px solid rgba(125,211,252,.36); border-radius: 18px; background: #0b1730; box-shadow: inset 0 1px 0 rgba(255,255,255,.1), 0 8px 20px rgba(2,6,23,.32); }
+    .practice-arena-canvas { display: block; width: 100%; height: 100%; }
+    .practice-question-card {
+      display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 8px; min-height: 0; overflow: hidden;
+      padding: 10px 12px; border: 2px solid rgba(199,210,254,.82); border-radius: 20px;
+      background: rgba(248,250,252,.97); color: #172554; box-shadow: 0 10px 24px rgba(2,6,23,.28);
+    }
+    .practice-question-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+    .practice-question-text { margin: 0 0 6px; color: #0f172a; font-size: 18px; font-weight: 850; line-height: 1.45; }
+    .practice-question-text mark { background: #fde68a; color: #422006; }
+    .practice-question-visual { max-height: 112px; margin: 5px 0; padding: 4px 8px; overflow: auto; border: 1px solid #cbd5e1; border-radius: 12px; background: #fff; }
+    .practice-question-visual svg { display: block; width: auto; max-width: 100%; max-height: 104px; margin-inline: auto; }
+    .practice-question-visual.is-geometry { max-height: 126px; }
+    .practice-question-visual.is-geometry svg { max-height: 118px; }
+    .practice-question-card [data-scaffold-unlock] { display: none; }
+    .practice-question-card section[aria-live="polite"] { margin: 5px 0; padding: 9px 11px; border-color: #cbd5e1; background: #f1f5f9; color: #172554; font-size: 13px; line-height: 1.45; }
+    .practice-question-card section[aria-live="polite"] h3 { color: #312e81; font-size: 13px; }
+    .practice-question-card section[aria-live="polite"] p { color: #334155; font-size: 13px; line-height: 1.45; }
+    .practice-question-card section[aria-live="polite"] strong { color: #422006; }
+    .practice-question-card section[aria-live="polite"] li { color: #166534; }
+    .practice-question-card [data-scaffold-form] input { min-height: 48px; border-color: #a5b4fc; background: #fff; color: #172554; }
+    .practice-question-card #sp-box { margin-top: 8px; }
+    .practice-skill-bar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: stretch; gap: 10px; }
+    .practice-answer-grid { display: contents; }
+    .practice-question-card .practice-answer {
+      display: flex; min-width: 0; min-height: 58px; align-items: center; justify-content: center; gap: 8px;
+      padding: 7px 8px; border: 2px solid #aeb8ca; border-bottom-width: 4px; border-radius: 14px;
+      background: linear-gradient(180deg, #fff, #e8edf5); color: #172554;
+      box-shadow: inset 0 1px 0 #fff, 0 3px 0 #64748b, 0 6px 12px rgba(2,6,23,.18);
+      font-size: 20px; font-weight: 900; line-height: 1.4; text-align: left;
+      transition: transform .14s ease, box-shadow .14s ease, background .14s ease;
+    }
+    .practice-answer:hover:not(:disabled), .practice-hint-skill:hover:not(:disabled) { transform: translateY(-2px); border-color: #818cf8; }
+    .practice-answer:active:not(:disabled), .practice-hint-skill:active:not(:disabled) { transform: scale(.96); }
+    .practice-answer:disabled { cursor: default; }
+    .practice-answer .battle-answer-copy { overflow-wrap: anywhere; }
+    .practice-answer.is-correct { border-color: #34d399; background: linear-gradient(180deg, #d1fae5, #a7f3d0); color: #064e3b; box-shadow: 0 3px 0 #047857; }
+    .practice-answer.is-wrong { border-color: #fb7185; background: linear-gradient(180deg, #fff1f2, #ffe4e6); color: #881337; box-shadow: 0 3px 0 #be123c; }
+    .practice-answer:focus-visible, .practice-hint-skill:focus-visible { outline: 3px solid #4f46e5; outline-offset: 2px; }
+    .practice-hint-skill {
+      display: grid; min-width: 0; min-height: 58px; place-items: center; padding: 7px 9px;
+      border: 3px double #fcd34d; border-radius: 14px; background: linear-gradient(180deg, #fff7cc, #fbbf24);
+      color: #422006; box-shadow: inset 0 1px 0 #fff, 0 4px 0 #a16207, 0 7px 14px rgba(2,6,23,.22);
+      font-size: 14px; font-weight: 1000; transition: transform .14s ease, box-shadow .14s ease, filter .14s ease;
+    }
+    .practice-hint-skill.is-encouraged { box-shadow: 0 0 0 3px rgba(253,230,138,.52), 0 0 20px rgba(251,191,36,.42), 0 4px 0 #a16207; }
+    .practice-hint-skill:disabled { opacity: .56; }
+    .practice-hint-keypad { grid-column: 1 / -1; }
+    .practice-next-btn { grid-column: 1 / -1; min-height: 50px; padding: 8px 18px; border-radius: 12px; font-weight: 900; }
+    @media (max-width: 760px) {
+      .boss-combat-screen { height: auto; min-height: 0; max-height: none; grid-template-rows: auto minmax(190px, 34vh) auto; }
+      .boss-top-hud { gap: 7px; padding: 7px; grid-template-columns: minmax(0,1fr) minmax(110px,1.1fr) minmax(0,1fr); }
+      .boss-hud-heading { font-size: 10px; }
+      .boss-hud-heading strong { font-size: 11px; }
+      .boss-combat-screen .boss-question-card { overflow: visible; }
+      .boss-question-card .battle-answer-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+      .boss-question-card .boss-hint-skill { grid-column: 1 / -1; }
+      .boss-question-card .battle-question-heading { align-items: flex-start; flex-direction: column; }
+      .boss-question-tools { justify-content: flex-start; }
+      .practice-combat-screen { height: auto; min-height: 0; max-height: none; grid-template-rows: auto minmax(190px, 34vh) minmax(340px, auto); }
+      .practice-top-hud { grid-template-columns: minmax(0,1fr) minmax(105px,1fr); gap: 6px; padding: 7px; }
+      .practice-hud-progress { grid-column: 1 / -1; grid-row: 2; }
+      .practice-hud-player { grid-column: 1; grid-row: 1; }
+      .practice-hud-tools { grid-column: 2; grid-row: 1; }
+      .practice-back-btn, .practice-tool-btn { min-height: 48px; padding: 6px 8px; font-size: 11px; }
+      .practice-guardian-tag { display: none; }
+      .practice-question-card { min-height: 340px; }
+      .practice-skill-bar { grid-template-columns: repeat(2, minmax(0,1fr)); }
+      .practice-hint-skill { grid-column: 1 / -1; }
+      .practice-next-btn { grid-column: 1 / -1; }
+    }
     .boss-toolbar { position: relative; z-index: 2; }
     .boss-battle-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
     .boss-arena-column { display: grid; gap: 9px; min-width: 0; }
@@ -314,6 +500,8 @@
     @media (prefers-reduced-motion: reduce) {
       .map-island, .map-treasure { animation: none; transition: none; }
       .gear-card, .shop-progress-track span { transition: none; }
-      .boss-charge-track.is-danger, .boss-low-health-vignette.is-visible, .battle-answer.is-wrong, .combat-float { animation: none; }
+      .boss-charge-track.is-danger, .boss-hud-charge-track.is-danger, .boss-low-health-vignette.is-visible, .battle-answer.is-wrong, .combat-float { animation: none; }
       .boss-health-fill, .boss-charge-fill, .boss-ultimate-track > div, .battle-answer { transition: none; }
+      .boss-hud-health-fill, .boss-hud-health-buffer, .boss-hud-charge-fill, .boss-hint-skill { transition: none; }
+      .practice-answer, .practice-hint-skill { transition: none; }
     }

@@ -68,7 +68,7 @@ export function submitScaffoldStep(session, q, value) {
   return { correct, complete: session.stepIndex >= steps.length };
 }
 
-export function renderScaffoldPanel(q, session, lang, tx, bi) {
+export function renderScaffoldPanel(q, session, lang, tx, bi, { hideUnlockButton = false } = {}) {
   const level = session.level;
   const largeGeometry = ['m12', 'm13', 'm14'].includes(q?.modId);
   const steps = q?.scaffold?.subSteps || [];
@@ -102,10 +102,11 @@ export function renderScaffoldPanel(q, session, lang, tx, bi) {
   }
   const tierLabels = [tx('scaffoldTier1'), tx('scaffoldTier2'), tx('scaffoldTier3')];
   const nextLevel = Math.min(3, level + 1);
+  const unlockButton = hideUnlockButton ? '' : `<button type="button" data-scaffold-unlock ${level >= 3 ? 'disabled' : ''} class="sky-btn rounded-xl px-3 py-1.5 text-xs font-extrabold text-amber-200 disabled:opacity-50">${tx('scaffoldBtn')}${level ? ` · ${tierLabels[nextLevel - 1]}` : ''}</button>`;
   return `<section class="mb-4 rounded-2xl border border-amber-300/35 bg-slate-900/75 p-4" aria-live="polite">
     <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
       <strong class="text-amber-200">${tx('scaffoldTitle')} · ${level}/3</strong>
-      <button type="button" data-scaffold-unlock ${level >= 3 ? 'disabled' : ''} class="sky-btn rounded-xl px-3 py-1.5 text-xs font-extrabold text-amber-200 disabled:opacity-50">${tx('scaffoldBtn')}${level ? ` · ${tierLabels[nextLevel - 1]}` : ''}</button>
+      ${unlockButton}
     </div>${session.wrongMessage ? `<p class="mb-3 text-sm font-bold text-rose-200">${escapeHtml(session.wrongMessage)}</p>` : ''}${content}
   </section>`;
 }
